@@ -1,0 +1,33 @@
+# PostgreSQL 本地数据卷与个人备份（严禁提交到仓库）
+/pgdata/
+/backups/
+*.sql.gz
+*.dump
+
+# Java / Maven
+/backend/target/
+*.jar
+*.war
+*.class
+
+# Vue / Node / Vite
+/frontend/node_modules/
+/frontend/dist/
+/frontend/.vite/
+npm-debug.log*
+pnpm-debug.log*
+
+# C++ 临时编译产物（后续 cpp-lab）
+*.exe
+*.out
+*.o
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.local
