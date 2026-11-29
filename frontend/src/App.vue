@@ -78,12 +78,6 @@ const navItems = [
   { path: '/insights', name: '体检与路线', icon: Activity }
 ]
 
-const miniTimerText = computed(() => {
-  const m = Math.floor(timerStore.remainingSeconds / 60)
-  const s = timerStore.remainingSeconds % 60
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-})
-
 const phaseOptions = computed(() =>
   phaseStore.phases.map((p) => ({
     label: `${p.phaseCode} · ${p.phaseName}`,
@@ -181,15 +175,6 @@ onUnmounted(() => {
             </div>
 
             <div class="top-right">
-              <button
-                v-if="timerStore.mode !== 'IDLE' && !timerStore.zenActive"
-                class="mini-focus-pill boya-mono"
-                @click="timerStore.zenActive = true"
-                title="点击回到全屏禅意专注模式"
-              >
-                <span class="mini-dot" />
-                <span>{{ timerStore.mode === 'REST' ? '恢复' : timerStore.subject }} {{ miniTimerText }}</span>
-              </button>
               <div class="bj-clock-pill boya-mono" :title="`${beijingDate} · 北京时间 (UTC+8)`">
                 <Clock :size="14" />
                 <span>{{ beijingTime }}</span>

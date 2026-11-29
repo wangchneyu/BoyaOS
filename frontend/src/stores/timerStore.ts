@@ -93,6 +93,7 @@ export const useTimerStore = defineStore('timer', () => {
         startedAtMs.value = parsed.startedAtMs
         lastSessionIdForRest.value = parsed.lastSessionIdForRest
         intention.value = parsed.intention || ''
+        zenActive.value = true
         nowMs.value = Date.now()
         ensureTick()
       } catch {

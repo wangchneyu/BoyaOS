@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
-import { Check, CloudRain, Coffee, Maximize, Minimize, Minimize2, Square, VolumeX, Waves } from 'lucide-vue-next'
+import { Check, CloudRain, Coffee, Maximize, Minimize, Square, VolumeX, Waves } from 'lucide-vue-next'
 import { useTimerStore } from '@/stores/timerStore'
 import { useAmbientSound, type AmbientKind } from '@/composables/useAmbientSound'
 import { playGentleChime } from '@/composables/useChime'
@@ -69,13 +69,15 @@ watch(
   }
 )
 
+function onFullscreenChange() {
+  isFullscreen.value = Boolean(document.fullscreenElement)
+}
+
 function toggleFullscreen() {
   if (!document.fullscreenElement) {
     void document.documentElement.requestFullscreen()
-    isFullscreen.value = true
   } else {
     void document.exitFullscreen()
-    isFullscreen.value = false
   }
 }
 
@@ -102,10 +104,12 @@ onMounted(() => {
   bjTimer = window.setInterval(() => {
     bjClock.value = bjFmt.format(new Date())
   }, 1000)
+  document.addEventListener('fullscreenchange', onFullscreenChange)
 })
 
 onUnmounted(() => {
   if (bjTimer !== null) clearInterval(bjTimer)
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
   ambient.stop()
 })
 </script>
@@ -135,10 +139,6 @@ onUnmounted(() => {
             <Minimize v-if="isFullscreen" :size="15" />
             <Maximize v-else :size="15" />
             <span>{{ isFullscreen ? '退出全屏' : '全屏' }}</span>
-          </button>
-          <button class="ghost-btn" @click="timerStore.zenActive = false" title="收起到顶栏，继续后台计时">
-            <Minimize2 :size="15" />
-            <span>最小化</span>
           </button>
         </div>
       </header>
@@ -212,11 +212,11 @@ onUnmounted(() => {
           <div class="action-group" v-if="timerStore.mode === 'FOCUS'">
             <n-button type="primary" round @click="timerStore.openQualitySettlement()">
               <template #icon><Check :size="15" /></template>
-              结束并做 3 秒质检
+              结束
             </n-button>
             <n-button quaternary round type="error" @click="handleAbandon">
               <template #icon><Square :size="13" /></template>
-              放弃本次
+              放弃
             </n-button>
           </div>
 
@@ -230,26 +230,34 @@ onUnmounted(() => {
     </div>
   </transition>
 
-  <!-- 3 秒反伪勤奋质量核验弹窗（全局可用） -->
+  <!-- 3 秒反伪勤奋质量核验弹窗 -->
   <n-modal
     :show="Boolean(timerStore.pendingQualitySession)"
     preset="card"
     title="3 秒真实质检 · 杜绝伪勤奋"
-    style="width: 440px"
+    style="width: 480px; max-width: 92vw"
     :closable="false"
   >
-    <p style="margin: 0 0 14px; color: var(--text-secondary)">
+    <p style="margin: 0 0 14px; color: var(--text-secondary); font-size: 13px">
       刚才这一段（约 {{ timerStore.pendingQualitySession?.durationMinutes }} 分钟），你真实的投入状态是？
     </p>
-    <div style="display: flex; flex-direction: column; gap: 10px">
-      <n-button type="primary" block @click="handleSettle('DEEP_OUTPUT', true)">
-        高强度自主做题 / 闭卷推演（入驻高阶热力 + 进入 15m 离线恢复）
-      </n-button>
-      <n-button type="primary" secondary block @click="handleSettle('DEEP_OUTPUT', false)">
-        高强度自主做题 / 闭卷推演（直接结算，暂不休息）
-      </n-button>
-      <n-button type="default" dashed block @click="handleSettle('PASSIVE_WATCH', true)">
-        纯听网课 / 状态游离（诚实降级，热力图封顶 Lv.2）
+    <div class="quality-list">
+      <button class="quality-option primary" @click="handleSettle('DEEP_OUTPUT', true)">
+        <div class="q-title">高强度自主做题 / 闭卷推演</div>
+        <div class="q-desc">入驻高阶热力图 + 进入 15 分钟离线恢复</div>
+      </button>
+      <button class="quality-option secondary" @click="handleSettle('DEEP_OUTPUT', false)">
+        <div class="q-title">高强度自主做题 / 闭卷推演（直接结算）</div>
+        <div class="q-desc">计入高阶热力图，暂不进入休息倒计时</div>
+      </button>
+      <button class="quality-option passive" @click="handleSettle('PASSIVE_WATCH', true)">
+        <div class="q-title">纯听网课 / 状态游离</div>
+        <div class="q-desc">诚实降级，当日热力图封顶 Lv.2</div>
+      </button>
+    </div>
+    <div v-if="!timerStore.isFinished" class="quality-footer">
+      <n-button size="small" quaternary @click="timerStore.pendingQualitySession = null">
+        误触？返回继续专注
       </n-button>
     </div>
   </n-modal>
@@ -490,5 +498,73 @@ onUnmounted(() => {
 .zen-fade-enter-from,
 .zen-fade-leave-to {
   opacity: 0;
+}
+
+.quality-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.quality-option {
+  width: 100%;
+  text-align: left;
+  padding: 12px 16px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.quality-option.primary {
+  border: 1px solid rgba(45, 212, 191, 0.7);
+  background: linear-gradient(135deg, rgba(45, 212, 191, 0.22), rgba(20, 184, 166, 0.14));
+  color: #f0fdfa;
+}
+
+.quality-option.primary:hover {
+  background: linear-gradient(135deg, rgba(45, 212, 191, 0.32), rgba(20, 184, 166, 0.22));
+}
+
+.quality-option.secondary {
+  border: 1px solid rgba(45, 212, 191, 0.3);
+  background: rgba(45, 212, 191, 0.08);
+  color: #e2e8f0;
+}
+
+.quality-option.secondary:hover {
+  border-color: rgba(45, 212, 191, 0.55);
+  background: rgba(45, 212, 191, 0.14);
+}
+
+.quality-option.passive {
+  border: 1px dashed rgba(148, 163, 184, 0.32);
+  background: rgba(15, 23, 34, 0.5);
+  color: #cbd5e1;
+}
+
+.quality-option.passive:hover {
+  border-color: rgba(148, 163, 184, 0.6);
+  background: rgba(30, 41, 59, 0.6);
+}
+
+.q-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.q-desc {
+  font-size: 12px;
+  opacity: 0.78;
+  line-height: 1.4;
+}
+
+.quality-footer {
+  margin-top: 12px;
+  display: flex;
+  justify-content: flex-end;
 }
 </style>

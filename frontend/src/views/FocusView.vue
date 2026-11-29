@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useMessage } from 'naive-ui'
-import { CheckCircle2, Flame, Maximize2, Play, PlusCircle, ShieldAlert } from 'lucide-vue-next'
+import { CheckCircle2, Flame, History, Maximize2, Play, PlusCircle, ShieldAlert } from 'lucide-vue-next'
 import { useTimerStore } from '@/stores/timerStore'
 import { usePhaseStore } from '@/stores/phaseStore'
 import { api } from '@/api'
@@ -16,6 +16,7 @@ const presetMinutes = ref<number>(75)
 const goalInput = ref('')
 const todaySessions = ref<FocusSessionLog[]>([])
 const showBackfillModal = ref(false)
+const showLogModal = ref(false)
 
 const backfillForm = ref<{
   subject: SubjectType
@@ -38,12 +39,14 @@ const subjects: { label: string; tag: string; value: SubjectType }[] = [
 ]
 
 const presets = [
-  { label: '75 + 15', desc: '科学标准 Ultradian', focus: 75, rest: 15 },
-  { label: '50 + 10', desc: '晚间轻记忆块', focus: 50, rest: 10 },
-  { label: '180m', desc: '考场整卷模考', focus: 180, rest: 15 }
+  { label: '75 + 15', desc: '科学标准 · 匹配 3 小时真考场', focus: 75, rest: 15 },
+  { label: '50 + 10', desc: '晚间轻记忆 · 词根与复盘', focus: 50, rest: 10 },
+  { label: '180m', desc: '全真模考 · 整卷连续输出', focus: 180, rest: 15 }
 ]
 
+const activePreset = computed(() => presets.find((p) => p.focus === presetMinutes.value) || presets[0])
 const previewClock = computed(() => `${String(presetMinutes.value).padStart(2, '0')}:00`)
+const deepCount = computed(() => todaySessions.value.filter((s) => s.qualityMode === 'DEEP_OUTPUT').length)
 
 async function loadSessions() {
   todaySessions.value = await api.listTodayFocus()
@@ -75,49 +78,76 @@ onMounted(loadSessions)
 </script>
 
 <template>
-  <div class="focus-room">
-    <!-- 若已有进行中专注块，提供一键重返禅境 -->
-    <div v-if="timerStore.mode !== 'IDLE'" class="boya-card resume-banner">
-      <div>
-        <div style="font-weight: 600; color: #5eead4">
-          当前正在进行：{{ timerStore.mode === 'REST' ? '15 分钟离线恢复' : timerStore.subject }}
-        </div>
-        <div style="font-size: 12px; color: var(--text-secondary)">
-          剩余 {{ Math.floor(timerStore.remainingSeconds / 60) }} 分 {{ timerStore.remainingSeconds % 60 }} 秒
-        </div>
+  <div class="focus-stage">
+    <!-- 柔和呼吸极光背景层 -->
+    <div class="stage-aura aura-teal" />
+    <div class="stage-aura aura-indigo" />
+
+    <!-- 顶栏：极简克制，不抢视觉焦点 -->
+    <header class="stage-header">
+      <div class="stage-brand">
+        <Flame :size="16" color="#2dd4bf" />
+        <span>Ultradian 专注沉浸室</span>
       </div>
-      <n-button type="primary" @click="timerStore.zenActive = true">
-        <template #icon><Maximize2 :size="15" /></template>
-        重返全屏禅境
-      </n-button>
+
+      <div class="stage-actions">
+        <button
+          v-if="timerStore.mode !== 'IDLE'"
+          class="ghost-pill resume-pill"
+          @click="timerStore.zenActive = true"
+        >
+          <Maximize2 :size="13" />
+          <span>重返进行中禅境（{{ Math.floor(timerStore.remainingSeconds / 60) }}:{{ String(timerStore.remainingSeconds % 60).padStart(2, '0') }}）</span>
+        </button>
+
+        <button class="ghost-pill" @click="showLogModal = true">
+          <History :size="13" />
+          <span>今日已结算 {{ todaySessions.length }} 块</span>
+          <span v-if="deepCount > 0" class="pill-accent">· 自主 {{ deepCount }}</span>
+        </button>
+
+        <button class="ghost-pill" @click="showBackfillModal = true">
+          <PlusCircle :size="13" />
+          <span>心流补录</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 僵尸专注块自愈（仅异常中断时出现） -->
+    <div v-if="timerStore.zombieSessions.length > 0" class="zombie-wrap">
+      <n-alert v-for="z in timerStore.zombieSessions" :key="z.id" type="warning" size="small">
+        <template #icon><ShieldAlert :size="15" /></template>
+        未结算专注块（{{ z.subject }} · 开始于 {{ z.startedAt.slice(11, 16) }}）：
+        <span style="display: inline-flex; gap: 6px; margin-left: 8px">
+          <n-button size="tiny" type="primary" @click="handleZombieResolve(z, 'DEEP_OUTPUT')">自主输出</n-button>
+          <n-button size="tiny" @click="handleZombieResolve(z, 'PASSIVE_WATCH')">听课</n-button>
+          <n-button size="tiny" type="error" quaternary @click="handleZombieResolve(z, 'ABANDON')">作废</n-button>
+        </span>
+      </n-alert>
     </div>
 
-    <!-- 僵尸专注块自愈 -->
-    <n-alert v-for="z in timerStore.zombieSessions" :key="z.id" type="warning" size="small">
-      <template #icon><ShieldAlert :size="16" /></template>
-      发现未结算的专注块（{{ z.subject }} · 开始于 {{ z.startedAt.slice(11, 16) }}）：
-      <div style="margin-top: 6px; display: flex; gap: 6px">
-        <n-button size="tiny" type="primary" @click="handleZombieResolve(z, 'DEEP_OUTPUT')">按自主输出结算</n-button>
-        <n-button size="tiny" @click="handleZombieResolve(z, 'PASSIVE_WATCH')">按听课结算</n-button>
-        <n-button size="tiny" type="error" quaternary @click="handleZombieResolve(z, 'ABANDON')">作废</n-button>
-      </div>
-    </n-alert>
-
-    <!-- 主沉浸启动台 -->
-    <section class="boya-card focus-launcher">
-      <div class="launcher-top">
-        <div class="launcher-title">
-          <Flame :size="18" color="#2dd4bf" />
-          <span>Ultradian 专注沉浸室</span>
-        </div>
-        <n-button size="small" quaternary @click="showBackfillModal = true">
-          <template #icon><PlusCircle :size="14" /></template>
-          当日心流补录
-        </n-button>
+    <!-- 中央沉浸主舞台 -->
+    <main class="stage-center">
+      <!-- 节律切换胶囊 -->
+      <div class="preset-segment">
+        <button
+          v-for="p in presets"
+          :key="p.focus"
+          class="seg-btn boya-mono"
+          :class="{ active: presetMinutes === p.focus }"
+          @click="presetMinutes = p.focus"
+        >
+          {{ p.label }}
+        </button>
       </div>
 
-      <div class="big-preview boya-mono">{{ previewClock }}</div>
+      <!-- 巨型时钟 + 极细呼吸光环 -->
+      <div class="clock-halo">
+        <div class="big-preview boya-mono">{{ previewClock }}</div>
+        <div class="clock-caption">{{ activePreset.desc }}</div>
+      </div>
 
+      <!-- 学科轻胶囊 -->
       <div class="subject-pills">
         <button
           v-for="s in subjects"
@@ -131,50 +161,38 @@ onMounted(loadSessions)
         </button>
       </div>
 
-      <div class="preset-row">
-        <button
-          v-for="p in presets"
-          :key="p.focus"
-          class="preset-card"
-          :class="{ active: presetMinutes === p.focus }"
-          @click="presetMinutes = p.focus"
-        >
-          <div class="boya-mono preset-num">{{ p.label }}</div>
-          <div class="preset-desc">{{ p.desc }}</div>
-        </button>
-      </div>
-
+      <!-- 极简底线意图输入 -->
       <div class="goal-wrap">
-        <n-input
-          v-model:value="goalInput"
-          placeholder="（可选）写一句本次 75 分钟唯一要啃下的目标，比如：搞定张宇第 4 讲中值定理 12 道例题"
-          size="large"
+        <input
+          v-model="goalInput"
+          class="zen-goal-input"
+          placeholder="（可选）写一句本轮唯一要啃下的目标，按 Enter 直接进入全屏禅境..."
           @keydown.enter="startZenFocus"
         />
       </div>
 
-      <n-button type="primary" size="large" round class="launch-btn" @click="startZenFocus">
-        <template #icon><Play :size="17" /></template>
-        进入全屏禅模式开始专注
-      </n-button>
-    </section>
+      <!-- 启动主按钮 -->
+      <button class="launch-btn" @click="startZenFocus">
+        <Play :size="17" fill="currentColor" />
+        <span>进入全屏禅模式开始专注</span>
+      </button>
+    </main>
 
-    <!-- 今日已完成记录 -->
-    <section class="boya-card today-log-card">
-      <div class="log-head">
-        <span>今日已结算专注块（{{ todaySessions.length }}）</span>
-        <span class="boya-mono" style="font-size: 12px; color: #5eead4">
-          高质量自主输出 {{ todaySessions.filter((s) => s.qualityMode === 'DEEP_OUTPUT').length }} 块
-        </span>
-      </div>
+    <!-- 底部留白微提示 -->
+    <footer class="stage-footer">
+      进入后将锁定为全屏极简禅境 · 仅保留全屏、结束与放弃，杜绝中途分心
+    </footer>
+
+    <!-- 今日记录弹窗（保持主画面绝对单一纯粹） -->
+    <n-modal v-model:show="showLogModal" preset="card" :title="`今日已结算专注块（${todaySessions.length}）`" style="width: 460px">
       <div v-if="todaySessions.length === 0" class="empty-log">
-        今天还没有结算记录，选好学科点击上方按钮进入全屏禅境吧。
+        今天还没有结算记录，选好学科开启第一个专注块吧。
       </div>
       <div v-else class="log-list">
         <div v-for="s in todaySessions" :key="s.id" class="log-item">
           <CheckCircle2 :size="14" :color="s.qualityMode === 'DEEP_OUTPUT' ? '#2dd4bf' : '#94a3b8'" />
-          <span class="boya-mono">{{ s.subject }}</span>
-          <span>{{ s.durationMinutes }}m</span>
+          <span class="boya-mono" style="font-weight: 600">{{ s.subject }}</span>
+          <span class="boya-mono">{{ s.durationMinutes }}m</span>
           <n-tag size="tiny" :type="s.qualityMode === 'DEEP_OUTPUT' ? 'success' : 'default'" :bordered="false">
             {{ s.qualityMode === 'DEEP_OUTPUT' ? '自主输出' : '纯听课' }}
           </n-tag>
@@ -182,7 +200,7 @@ onMounted(loadSessions)
           <span class="log-time boya-mono">{{ (s.completedAt || '').slice(11, 16) }}</span>
         </div>
       </div>
-    </section>
+    </n-modal>
 
     <!-- 当日补录弹窗 -->
     <n-modal v-model:show="showBackfillModal" preset="card" title="当日心流专注补录（仅限今日）" style="width: 420px">
@@ -214,57 +232,196 @@ onMounted(loadSessions)
 </template>
 
 <style scoped>
-.focus-room {
-  max-width: 860px;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.resume-banner {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  border-color: rgba(45, 212, 191, 0.45);
-  background: rgba(45, 212, 191, 0.08);
-}
-
-.focus-launcher {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 20px;
-  padding: 26px 30px 32px;
-  background: radial-gradient(circle at top, rgba(45, 212, 191, 0.08), transparent 55%), var(--bg-surface);
-}
-
-.launcher-top {
+.focus-stage {
+  position: relative;
+  min-height: calc(100vh - 96px);
   width: 100%;
+  border-radius: 18px;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  background: radial-gradient(ellipse at 50% 24%, rgba(20, 48, 56, 0.65), rgba(10, 14, 21, 0.96) 72%);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 22px 28px 20px;
+}
+
+.stage-aura {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(95px);
+  pointer-events: none;
+  z-index: 0;
+  animation: stageBreath 11s ease-in-out infinite alternate;
+}
+
+.aura-teal {
+  width: 520px;
+  height: 360px;
+  top: -80px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(45, 212, 191, 0.12);
+}
+
+.aura-indigo {
+  width: 460px;
+  height: 320px;
+  bottom: -120px;
+  right: 12%;
+  background: rgba(56, 189, 248, 0.07);
+  animation-delay: -5s;
+}
+
+@keyframes stageBreath {
+  0% {
+    opacity: 0.55;
+    transform: translateX(-50%) scale(0.96);
+  }
+  100% {
+    opacity: 0.95;
+    transform: translateX(-50%) scale(1.06);
+  }
+}
+
+.stage-header,
+.zombie-wrap,
+.stage-center,
+.stage-footer {
+  position: relative;
+  z-index: 1;
+}
+
+.stage-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
-.launcher-title {
+.stage-brand {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
+  color: rgba(226, 232, 240, 0.85);
+  letter-spacing: 0.4px;
+}
+
+.stage-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ghost-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(15, 23, 34, 0.45);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.ghost-pill:hover {
+  border-color: rgba(45, 212, 191, 0.45);
+  color: #e2e8f0;
+  background: rgba(45, 212, 191, 0.08);
+}
+
+.pill-accent {
+  color: #5eead4;
+}
+
+.resume-pill {
+  border-color: rgba(45, 212, 191, 0.5);
+  background: rgba(45, 212, 191, 0.14);
+  color: #5eead4;
+}
+
+.zombie-wrap {
+  max-width: 680px;
+  width: 100%;
+  margin: 12px auto 0;
+}
+
+.stage-center {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  padding: 20px 0;
+}
+
+.preset-segment {
+  display: inline-flex;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(10, 14, 21, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  gap: 4px;
+}
+
+.seg-btn {
+  padding: 7px 20px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.seg-btn:hover {
+  color: #f1f5f9;
+}
+
+.seg-btn.active {
+  background: rgba(45, 212, 191, 0.18);
+  color: #5eead4;
+  box-shadow: inset 0 0 0 1px rgba(45, 212, 191, 0.45);
+}
+
+.clock-halo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 40px;
+  border-radius: 28px;
+  background: radial-gradient(circle, rgba(45, 212, 191, 0.06), transparent 70%);
 }
 
 .big-preview {
-  font-size: 72px;
+  font-size: clamp(76px, 9.5vw, 112px);
   font-weight: 700;
-  letter-spacing: 3px;
+  letter-spacing: 5px;
   line-height: 1;
   color: #f8fafc;
+  text-shadow: 0 0 42px rgba(45, 212, 191, 0.16);
+}
+
+.clock-caption {
+  font-size: 13px;
+  color: rgba(148, 163, 184, 0.85);
+  letter-spacing: 0.6px;
 }
 
 .subject-pills {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
   justify-content: center;
 }
@@ -273,107 +430,130 @@ onMounted(loadSessions)
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 8px 16px;
-  border-radius: 10px;
-  border: 1px solid var(--border-subtle);
-  background: rgba(12, 17, 24, 0.6);
+  min-width: 102px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(12, 17, 25, 0.52);
   color: var(--text-secondary);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: all 0.18s ease;
+}
+
+.subj-pill:hover {
+  border-color: rgba(148, 163, 184, 0.34);
+  transform: translateY(-1px);
 }
 
 .subj-pill b {
   font-size: 13px;
-  color: var(--text-primary);
+  color: #e2e8f0;
 }
 
 .subj-pill span {
   font-size: 11px;
   margin-top: 2px;
+  opacity: 0.78;
 }
 
 .subj-pill.active {
-  border-color: #2dd4bf;
+  border-color: rgba(45, 212, 191, 0.7);
   background: rgba(45, 212, 191, 0.14);
+  box-shadow: 0 0 20px rgba(45, 212, 191, 0.12);
 }
 
-.preset-row {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-  width: 100%;
-  max-width: 560px;
-}
-
-.preset-card {
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--border-subtle);
-  background: rgba(12, 17, 24, 0.55);
-  color: var(--text-secondary);
-  cursor: pointer;
-  text-align: center;
-  transition: all 0.15s ease;
-}
-
-.preset-card.active {
-  border-color: #2dd4bf;
-  background: rgba(45, 212, 191, 0.12);
+.subj-pill.active b {
   color: #5eead4;
-}
-
-.preset-num {
-  font-size: 15px;
-  font-weight: 700;
-  color: #f8fafc;
-}
-
-.preset-desc {
-  font-size: 11px;
-  margin-top: 3px;
 }
 
 .goal-wrap {
   width: 100%;
-  max-width: 560px;
+  max-width: 600px;
+}
+
+.zen-goal-input {
+  width: 100%;
+  background: rgba(10, 14, 21, 0.42);
+  border: none;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 10px 10px 0 0;
+  padding: 12px 16px;
+  color: #f1f5f9;
+  font-size: 14px;
+  text-align: center;
+  outline: none;
+  transition: all 0.2s ease;
+}
+
+.zen-goal-input::placeholder {
+  color: rgba(148, 163, 184, 0.55);
+}
+
+.zen-goal-input:focus {
+  border-bottom-color: #2dd4bf;
+  background: rgba(45, 212, 191, 0.06);
 }
 
 .launch-btn {
-  padding: 0 36px;
-  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 48px;
+  padding: 0 40px;
+  border-radius: 999px;
+  border: none;
+  background: linear-gradient(135deg, #2dd4bf, #14b8a6);
+  color: #06201d;
   font-size: 15px;
-  font-weight: 600;
-  box-shadow: 0 0 24px rgba(45, 212, 191, 0.25);
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  cursor: pointer;
+  box-shadow: 0 8px 32px rgba(45, 212, 191, 0.32);
+  transition: all 0.2s ease;
 }
 
-.log-head {
-  display: flex;
-  justify-content: space-between;
-  font-size: 13px;
-  font-weight: 600;
-  margin-bottom: 10px;
+.launch-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 38px rgba(45, 212, 191, 0.46);
+  filter: brightness(1.06);
+}
+
+.launch-btn:active {
+  transform: translateY(0);
+}
+
+.stage-footer {
+  text-align: center;
+  font-size: 12px;
+  color: rgba(148, 163, 184, 0.5);
+  letter-spacing: 0.3px;
 }
 
 .empty-log {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-secondary);
-  padding: 8px 0;
+  padding: 12px 0;
+  text-align: center;
 }
 
 .log-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
 }
 
 .log-item {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: rgba(12, 17, 24, 0.5);
-  font-size: 12.5px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(12, 17, 24, 0.65);
+  border: 1px solid var(--border-subtle);
+  font-size: 13px;
 }
 
 .log-time {
