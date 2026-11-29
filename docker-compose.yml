@@ -1,0 +1,21 @@
+name: kaoyan-os
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: kaoyan-11408-pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: kaoyan_os
+      POSTGRES_USER: kaoyan
+      POSTGRES_PASSWORD: kaoyan_local_pass
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kaoyan -d kaoyan_os"]
+      interval: 5s
+      timeout: 5s
+      retries: 10

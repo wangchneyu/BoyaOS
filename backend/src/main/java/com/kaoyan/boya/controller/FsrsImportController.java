@@ -1,0 +1,65 @@
+package com.kaoyan.boya.controller;
+
+import com.kaoyan.boya.common.ApiResponse;
+import com.kaoyan.boya.domain.entity.FsrsCard;
+import com.kaoyan.boya.service.FsrsEngineService;
+import com.kaoyan.boya.service.ImportService;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api")
+public class FsrsImportController {
+    private final FsrsEngineService fsrsService;
+    private final ImportService importService;
+
+    public FsrsImportController(FsrsEngineService fsrsService, ImportService importService) {
+        this.fsrsService = fsrsService;
+        this.importService = importService;
+    }
+
+    @GetMapping("/cards/due")
+    public ApiResponse<FsrsEngineService.DueQueueResponse> dueQueue(
+            @RequestParam(defaultValue = "EN_VOCAB") String domain,
+            @RequestParam(defaultValue = "true") boolean interleaved) {
+        return ApiResponse.ok(fsrsService.getDueQueue(domain, interleaved));
+    }
+
+    @GetMapping("/cards/search")
+    public ApiResponse<List<FsrsEngineService.CardView>> search(
+            @RequestParam(required = false) String domain,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) Boolean suspendedOnly) {
+        return ApiResponse.ok(fsrsService.searchCards(domain, q, suspendedOnly));
+    }
+
+    @PostMapping("/cards/{id}/review")
+    public ApiResponse<FsrsEngineService.ReviewResult> review(
+            @PathVariable Long id,
+            @RequestBody FsrsEngineService.ReviewReq req) {
+        return ApiResponse.ok(fsrsService.reviewCard(id, req));
+    }
+
+    @PostMapping("/cards/{id}/suspend")
+    public ApiResponse<FsrsCard> suspend(
+            @PathVariable Long id,
+            @RequestParam(required = false) Boolean suspended) {
+        return ApiResponse.ok(fsrsService.toggleSuspend(id, suspended));
+    }
+
+    @GetMapping("/roots")
+    public ApiResponse<List<FsrsEngineService.RootFamilySummary>> roots() {
+        return ApiResponse.ok(fsrsService.listRootFamilies());
+    }
+
+    @PostMapping("/import/vocab-pack")
+    public ApiResponse<ImportService.ImportResult> importVocab(@RequestBody ImportService.VocabPackReq req) {
+        return ApiResponse.ok(importService.importVocabPack(req));
+    }
+
+    @PostMapping("/import/sentences")
+    public ApiResponse<ImportService.ImportResult> importSentences(@RequestBody ImportService.SentencePackReq req) {
+        return ApiResponse.ok(importService.importSentences(req));
+    }
+}

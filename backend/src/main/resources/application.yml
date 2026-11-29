@@ -1,0 +1,32 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: boya-os
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:5433/kaoyan_os
+    username: kaoyan
+    password: kaoyan_local_pass
+    driver-class-name: org.postgresql.Driver
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+boya:
+  study-day-cutoff-hour: 4
+  llm:
+    api-key: ${BOYA_LLM_API_KEY:}
+    base-url: ${BOYA_LLM_BASE_URL:https://api.deepseek.com/v1}
+    model: ${BOYA_LLM_MODEL:deepseek-v4.1-flash}

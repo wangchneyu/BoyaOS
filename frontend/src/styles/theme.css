@@ -1,0 +1,75 @@
+:root {
+  --bg-canvas: #0c1118;
+  --bg-surface: #131a24;
+  --bg-elevated: #192230;
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --text-primary: #e8eef6;
+  --text-secondary: #94a3b8;
+  --accent-jade: #2dd4bf;
+  --accent-amber: #f59e0b;
+  --accent-danger: #f43f5e;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: 'Inter', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.boya-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 16px 18px;
+}
+
+.boya-mono {
+  font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+}
+
+/* 热力图三套高颜值暗夜色板 */
+.heatmap-theme-JADE {
+  --hm-0: #1b2431;
+  --hm-1: #0f3d3e;
+  --hm-2: #0d6e66;
+  --hm-3: #14b8a6;
+  --hm-4: #5eead4;
+  --hm-glow: rgba(45, 212, 191, 0.45);
+}
+
+.heatmap-theme-AMBER {
+  --hm-0: #1b2431;
+  --hm-1: #452709;
+  --hm-2: #92400e;
+  --hm-3: #f59e0b;
+  --hm-4: #fde047;
+  --hm-glow: rgba(251, 191, 36, 0.45);
+}
+
+.heatmap-theme-GREEN {
+  --hm-0: #1b2431;
+  --hm-1: #0e4429;
+  --hm-2: #006d32;
+  --hm-3: #26a641;
+  --hm-4: #39d353;
+  --hm-glow: rgba(57, 211, 83, 0.45);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 999px;
+}
