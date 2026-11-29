@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { darkTheme, NConfigProvider, NDialogProvider, NMessageProvider } from 'naive-ui'
 import {
@@ -7,10 +7,9 @@ import {
   BookOpen,
   CalendarClock,
   Clock,
-  Download,
   Flame,
   NotebookPen,
-  SlidersHorizontal,
+  Settings,
   Sparkles,
   SplitSquareVertical,
   Timer
@@ -19,7 +18,6 @@ import { usePhaseStore } from '@/stores/phaseStore'
 import { useTimerStore } from '@/stores/timerStore'
 import { useAgentStore } from '@/stores/agentStore'
 import { useHotkeys } from '@/composables/useHotkeys'
-import { api } from '@/api'
 import AgentDrawer from '@/components/agent/AgentDrawer.vue'
 import PhaseEditorModal from '@/components/settings/PhaseEditorModal.vue'
 import ZenFocusOverlay from '@/components/timer/ZenFocusOverlay.vue'
@@ -78,36 +76,6 @@ const navItems = [
   { path: '/insights', name: '体检与路线', icon: Activity }
 ]
 
-const phaseOptions = computed(() =>
-  phaseStore.phases.map((p) => ({
-    label: `${p.phaseCode} · ${p.phaseName}`,
-    key: p.phaseCode
-  }))
-)
-
-async function handlePhaseMenuSelect(key: string) {
-  if (key === '__AUTO__') {
-    await phaseStore.resetAuto()
-  } else {
-    await phaseStore.overridePhase(key)
-  }
-}
-
-async function toggleBufferMode(val: boolean) {
-  await phaseStore.updateSettings({ bufferMode: val })
-}
-
-async function exportBackup() {
-  const snap = await api.exportSnapshot()
-  const blob = new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `boyaos-snapshot-${new Date().toISOString().slice(0, 10)}.json`
-  a.click()
-  URL.revokeObjectURL(url)
-}
-
 useHotkeys((e) => {
   if (e.altKey && (e.key === 'a' || e.key === 'A')) {
     e.preventDefault()
@@ -139,7 +107,7 @@ onUnmounted(() => {
     <n-message-provider>
       <n-dialog-provider>
         <div class="app-shell">
-          <!-- 顶部常驻控制条 -->
+          <!-- 极简顶部栏 -->
           <header class="top-bar">
             <div class="top-left">
               <div class="brand">
@@ -152,42 +120,12 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <div class="top-center" v-if="phaseStore.current">
-              <n-dropdown
-                trigger="click"
-                :options="[...phaseOptions, { type: 'divider', key: 'd1' }, { label: '恢复按日期自动切换', key: '__AUTO__' }]"
-                @select="handlePhaseMenuSelect"
-              >
-                <n-button size="small" secondary type="primary">
-                  {{ phaseStore.displayPhase?.phaseCode }} · {{ phaseStore.displayPhase?.phaseName }}
-                  <span class="mode-badge">({{ phaseStore.current.mode === 'AUTO' ? '自动' : '手动' }})</span>
-                </n-button>
-              </n-dropdown>
-
-              <div class="buffer-toggle">
-                <span class="buffer-label">缓冲模式</span>
-                <n-switch
-                  size="small"
-                  :value="phaseStore.current.settings.bufferMode"
-                  @update:value="toggleBufferMode"
-                />
-              </div>
-            </div>
-
             <div class="top-right">
               <div class="bj-clock-pill boya-mono" :title="`${beijingDate} · 北京时间 (UTC+8)`">
                 <Clock :size="14" />
                 <span>{{ beijingTime }}</span>
                 <span class="bj-date">{{ beijingDate }}</span>
               </div>
-              <n-button size="small" quaternary @click="showSettingsModal = true" title="阶段与模型配置">
-                <template #icon><SlidersHorizontal :size="15" /></template>
-                配置
-              </n-button>
-              <n-button size="small" quaternary @click="exportBackup" title="导出全量 JSON 备份">
-                <template #icon><Download :size="15" /></template>
-                备份
-              </n-button>
               <n-button
                 size="small"
                 type="primary"
@@ -200,19 +138,38 @@ onUnmounted(() => {
             </div>
           </header>
 
-          <!-- 主工作区：左侧窄导航 + 主内容 -->
+          <!-- 主工作区：左侧窄导航（含左下角设置齿轮） + 主内容 -->
           <div class="workspace-body">
             <aside class="side-nav">
-              <button
-                v-for="item in navItems"
-                :key="item.path"
-                class="nav-btn"
-                :class="{ active: route.path === item.path }"
-                @click="router.push(item.path)"
-              >
-                <component :is="item.icon" :size="18" />
-                <span>{{ item.name }}</span>
-              </button>
+              <div class="nav-list">
+                <button
+                  v-for="item in navItems"
+                  :key="item.path"
+                  class="nav-btn"
+                  :class="{ active: route.path === item.path }"
+                  @click="router.push(item.path)"
+                >
+                  <component :is="item.icon" :size="18" />
+                  <span>{{ item.name }}</span>
+                </button>
+              </div>
+
+              <div class="side-footer">
+                <button
+                  class="nav-btn settings-trigger"
+                  :class="{ active: showSettingsModal }"
+                  @click="showSettingsModal = true"
+                  title="系统设置（阶段、缓冲模式、模型与数据备份）"
+                >
+                  <Settings :size="18" />
+                  <span>设置</span>
+                  <span
+                    v-if="phaseStore.current?.settings.bufferMode"
+                    class="buffer-dot"
+                    title="缓冲模式已开启"
+                  />
+                </button>
+              </div>
             </aside>
 
             <main class="main-stage">
@@ -240,24 +197,21 @@ onUnmounted(() => {
 
 .top-bar {
   height: 54px;
-  padding: 0 16px;
+  padding: 0 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   background: #101620;
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
-  gap: 8px;
-  overflow-x: auto;
-  overflow-y: hidden;
+  gap: 12px;
 }
 
 .top-left,
-.top-center,
 .top-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-shrink: 0;
   white-space: nowrap;
 }
@@ -293,29 +247,6 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-.mode-badge {
-  margin-left: 4px;
-  opacity: 0.78;
-  font-size: 11px;
-}
-
-.buffer-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.08);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.buffer-label {
-  font-size: 12px;
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
-
 .bj-clock-pill {
   display: inline-flex;
   align-items: center;
@@ -332,37 +263,13 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-.mini-focus-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: rgba(45, 212, 191, 0.14);
-  border: 1px solid rgba(45, 212, 191, 0.45);
-  color: #5eead4;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.mini-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #2dd4bf;
-  box-shadow: 0 0 8px #2dd4bf;
-}
-
 .bj-date {
   font-size: 11px;
   font-weight: 400;
   color: var(--text-secondary);
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 960px) {
   .bj-date {
     display: none;
   }
@@ -381,11 +288,23 @@ onUnmounted(() => {
   border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  justify-content: space-between;
   flex-shrink: 0;
 }
 
+.nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.side-footer {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
 .nav-btn {
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -409,6 +328,15 @@ onUnmounted(() => {
   background: rgba(45, 212, 191, 0.14);
   color: #5eead4;
   font-weight: 600;
+}
+
+.buffer-dot {
+  margin-left: auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.7);
 }
 
 .main-stage {
