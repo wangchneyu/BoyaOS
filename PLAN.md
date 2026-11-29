@@ -109,7 +109,17 @@
 ### 6.2 V2 408 Obsidian 知识图谱（预设考纲骨架，免手建）
 - Phase 1 上线时由 Flyway 直接预置标准王道 408 核心节点与跨科关系边（`PREREQUISITE / SHARED_MECHANISM / ANALOGY / EXTENDS`），只需点击切换节点状态（`NOT_STARTED / LEARNING / COMPLETED`），并与 408 FSRS 概念卡双向联动。
 
-### 6.3 全周期 Agent 上下文与对话编排接口：`GET /api/agent/study-context` & `POST /api/agent/chat`
+### 6.3 V2 睡眠质量与华为手表双轨追踪方案（已定稿，复用 `daily_journal.diet_payload`）
+- **设计原则**：不折腾华为企业级 Health Kit OAuth 审批，平时零负担不碰手机，周日集中做高精度睡眠质量复盘。
+- **周一至周六（方案一 · 3 秒极简微录）**：
+  - 晨起扫一眼华为手表数字，在「放空随笔」底部 V2 折叠区（或今日页快捷条）用 3 秒记录：`睡眠时长`（`4.0h`–`10.0h` 滑块）+ `华为睡眠分`（`0–100`）+ `午休状态`（无 / 20m / 40m+）。
+  - 写入 `daily_journal.diet_payload` JSONB，标记 `source: "MANUAL_QUICK"`。
+- **每周日（方案二 · 华为运动健康数据包一键拖入解析）**：
+  - 在「体检与路线」页提供 **华为官方隐私导出 ZIP / JSON 一键拖入解析** 入口，后端解析每晚精确的 `bedtime / wakeTime / deepMinutes / lightMinutes / remMinutes / awakeMinutes / sleepScore / restingHr`，按日期自动覆盖精修当周 `diet_payload`（标记 `source: "HUAWEI_IMPORT"`）。
+- **周度双轴 ECharts 睡眠-效率叠图分析**：
+  - 在 `/insights` 页面将 **睡眠时长 & 深睡比例/得分曲线** 与 **每日自主输出专注块数 & FSRS 首次提取留存率** 叠加展示，自动提炼生理-效率关联结论（例如入睡时间与深睡时长对次日数学/408 自主输出的影响）。
+
+### 6.4 全周期 Agent 上下文与对话编排接口：`GET /api/agent/study-context` & `POST /api/agent/chat`
 - **V1（Phase 0）即可调用**：返回当前阶段、本周各科专注平衡度与 `DEEP_OUTPUT` 占比、近期高频遗忘英语词（`lapses >= 2`）、卡壳长难句类型以及**近期主观精力趋势评分（默认只传客观精力/专注指标，保护随笔正文隐私）**。
 - **V2（Phase 1+）联动图谱**：额外返回 408 已掌握/学习中/未开始节点及跨科关联邻接提示（例如学完 DS+CO、正在学 OS 时主动关联 TLB/Cache 做滚动复习）。
 - **硬性非阻塞铁律（`neverRefuseOutOfStage: true`）**：阶段与图谱状态**仅作教学桥梁与复习提示**；若提问超出当前阶段，Agent **必须完整正常作答，绝不拒绝或报错**。
