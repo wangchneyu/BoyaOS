@@ -99,17 +99,16 @@ backend/src/main/java/com/kaoyan/boya/
 | `started_at` | `TIMESTAMPTZ NOT NULL` | 开始时间戳（用于前端抗锁屏校准） |
 | `completed_at` | `TIMESTAMPTZ` | 完成时间 |
 
-#### ④ `daily_habit_log`（每日习惯闭环与热力评分缓存表）
+#### ④ `daily_habit_log`（每日习惯闭环表 —— 遵循凌晨 04:00 学习日界线）
 | 字段名 | 类型与约束 | 说明 |
 | :--- | :--- | :--- |
 | `id` | `BIGSERIAL PRIMARY KEY` | 主键 |
-| `study_date` | `DATE NOT NULL UNIQUE` | 日期唯一 |
+| `study_date` | `DATE NOT NULL UNIQUE` | 学习日唯一（`now.minusHours(4).toLocalDate()`） |
 | `phase_code` | `VARCHAR(32) NOT NULL` | 阶段编码 |
 | `checklist_json` | `JSONB NOT NULL DEFAULT '[]'::jsonb` | `[{"key":"math_am","label":"...","done":true}]` |
 | `neural_replay_count` | `INT NOT NULL DEFAULT 0` | 当日完成的 15 秒神经重放次数 |
 | `brain_dump_done` | `BOOLEAN NOT NULL DEFAULT FALSE` | 睡前 3 分钟白纸闭卷回忆是否完成 |
-| `heatmap_level` | `SMALLINT NOT NULL DEFAULT 0` | 计算缓存的热力等级 `0..4`（防伪勤奋定级） |
-| `updated_at` | `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | 更新时间 |
+| `updated_at` | `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | 更新时间 *(注：热力等级由实时聚合计算，不存冗余缓存)* |
 
 ---
 
@@ -162,7 +161,8 @@ backend/src/main/java/com/kaoyan/boya/
 | `domain` | `VARCHAR(32) NOT NULL` | `EN_VOCAB` / `EN_SENTENCE` / `CS408_CONCEPT` |
 | `subject_tag` | `VARCHAR(64) NOT NULL` | 如 `CORE_POLYSEMY` / `LONG_SENTENCE` / `OS` |
 | `root_family_id` | `BIGINT REFERENCES root_family(id) ON DELETE SET NULL` | 所属词根家族（可空） |
-| `suspended` | `BOOLEAN NOT NULL DEFAULT FALSE` | 一键永久挂起（已知熟词不再推送） |
+| `priority` | `SMALLINT NOT NULL DEFAULT 0` | 优先级权重（`10=顽固词/真题高频熟词僻义` 优先出列） |
+| `suspended` | `BOOLEAN NOT NULL DEFAULT FALSE` | 一键永久挂起（支持检索恢复） |
 | `front_payload` | `JSONB NOT NULL` | 正面展示载荷（支持 `examples[]` 多例句轮换） |
 | `back_payload` | `JSONB NOT NULL` | 背面解析载荷（释义/熟词僻义警示/长难句剥洋葱结构） |
 | `difficulty` | `DOUBLE PRECISION NOT NULL DEFAULT 5.0` | FSRS 难度 $D \in [1, 10]$ |
@@ -222,7 +222,7 @@ backend/src/main/java/com/kaoyan/boya/
 | `state_before` | `VARCHAR(24) NOT NULL` | 复习前状态 |
 | `state_after` | `VARCHAR(24) NOT NULL` | 复习后状态 |
 | `session_mode` | `VARCHAR(24) NOT NULL DEFAULT 'NORMAL'` | `NORMAL` / `INTERLEAVED` / `BUFFER` |
-| `reviewed_at` | `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | 复习时间（建索引供留存率统计） |
+| `reviewed_at` | `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | 复习时间（建全局时间索引 `idx_fsrs_review_log_time` 供热力图与留存率统计） |
 
 ---
 
@@ -236,12 +236,12 @@ backend/src/main/java/com/kaoyan/boya/
 
 ## 3. 五条核心端到端数据流转链路
 
-### 流转 A：专注计时 → 防伪质检 → 热力图重算
-1. 前端点选科目开始专注 → `POST /api/focus/start` 写入 `RUNNING` 状态及后端 `started_at`。
+### 流转 A：专注计时 → 僵尸块自愈 → 防伪质检 → 热力图实时聚合
+1. 全系统统一以**凌晨 04:00 为学习日界线**（`00:00–03:59` 归入前一学习日）。前端点选科目开始专注 → `POST /api/focus/start` 写入 `RUNNING` 状态及后端 `started_at`；页面刷新/重启时自动检查是否存在遗留 `RUNNING` 僵尸记录并提示结算或作废。
 2. 前端倒计时以 `Date.now() - startedAt` 为准，避免浏览器切后台或锁屏节流。
 3. 专注结束时弹出 **3 秒质量二选一**（`DEEP_OUTPUT` / `PASSIVE_WATCH`）及是否完成休息，调 `POST /api/focus/{id}/complete` 落库。
-4. 若看纸质书投入忘开计时，可走 `POST /api/focus/backfill`（严格限制仅允许补录当日）。
-5. 每次完成或补录后，后端即时重算当日 `daily_habit_log.heatmap_level`（`0..4`）：**只有 `DEEP_OUTPUT` + 完成恢复/习惯达标才可点亮最高阶 Lv.4；纯被动听课封顶 Lv.2**。
+4. 若看纸质书投入忘开计时，可走 `POST /api/focus/backfill`（严格限制仅允许补录当前学习日）。
+5. 前端刷新 13 个月热力图时，后端直接基于 `focus_session_log`、`fsrs_review_log` 与 `daily_habit_log` 实时聚合各日等级 `0..4`（耗时 <5ms，杜绝脏缓存）：**只有 `DEEP_OUTPUT` + 完成恢复/习惯达标才可点亮最高阶 Lv.4；纯被动听课封顶 Lv.2**。
 
 ### 流转 B：五阶段自动判定 & 在线节点编辑
 1. `GET /api/phases/current` 优先检查是否存在 `is_manual_active = true` 的阶段；若无，则用当前系统日期匹配 `[start_date, end_date]` 返回对应阶段及 `exam_date` 倒计时。
@@ -250,18 +250,18 @@ backend/src/main/java/com/kaoyan/boya/
 ### 流转 C：FSRS 调度 + 多例句轮换 + 缓冲防雪崩
 1. `GET /api/cards/due?domain=EN_VOCAB` 检查 `app_setting.buffer_mode`：
    - **缓冲开启**：停发 `NEW` 卡，按逾期程度与 `lapses` 降序只取 Top 25 高危复习卡。
-   - **正常模式**：返回所有 `due_at <= now()` 到期卡 + 今日剩余配额内的新卡（支持 `interleaved=true` 跨词根打散）。
+   - **正常模式**：返回所有 `due_at <= now()` 到期卡 + 今日剩余配额内的新卡（新卡按 `priority DESC, id ASC` 排序，确保顽固词优先；支持 `interleaved=true` 跨词根打散）。
 2. 前端按 `card.reps % examples.length` 轮换展示不同真题语境例句。
-3. 用户按 `1/2/3/4` 提交 `POST /api/cards/{id}/review`，后端读取当前阶段 `target_retention` 执行 FSRS DSR 状态更新，写入 `fsrs_review_log`；按 `S` 键调用 `POST /api/cards/{id}/suspend` 永久挂起。
+3. 用户按 `1/2/3/4` 提交 `POST /api/cards/{id}/review`，后端读取当前阶段 `target_retention` 执行 FSRS DSR 状态更新，写入 `fsrs_review_log`；按 `S` 键调用 `POST /api/cards/{id}/suspend` 挂起或从检索面板一键恢复。
 
-### 流转 D：每日随笔自动抓拍并固化战绩快照
-1. 打开随笔页面 `GET /api/journal/{date}`：后端聚合当日 `focus_session_log`、`fsrs_review_log` 与 `daily_habit_log` 生成实时战绩条。
-2. 点击保存 `PUT /api/journal/{date}`：将正文、评分连同此刻的真实 `study_snapshot` 固化进 `daily_journal`，确保数月后回看仍保留当天的客观学习实绩。
+### 流转 D：每日随笔自动抓拍与手动刷新战绩快照
+1. 打开随笔页面 `GET /api/journal/{date}`：后端实时聚合当日 `focus_session_log`、`fsrs_review_log` 与 `daily_habit_log` 生成战绩条。
+2. 点击保存 `PUT /api/journal/{date}`：将正文、评分连同此刻的真实 `study_snapshot` 固化进 `daily_journal`；若写完随笔后当晚又补刷了一轮 FSRS，可随时点击「同步最新战绩」刷新快照。
 
-### 流转 E：右侧 Agent 伴读抽屉数据流（非阻塞 & 隐私隔离）
+### 流转 E：右侧 Agent 伴读抽屉双轨数据流（非阻塞 & 隐私隔离）
 1. 用户点击页面上的 `✦` 或按 `Alt+A` 呼出右侧抽屉，携带当前屏幕焦点（某词汇卡 / 某长难句 / V2 某图谱节点；**随笔正文默认不自动携带**）。
-2. `POST /api/agent/chat`（及只读 `GET /api/agent/study-context`）聚合：当前阶段、近 7 日各科专注平衡度、高频遗忘词（`lapses >= 2`）、近期客观精力分，以及 V2 408 图谱状态与跨科邻接提示；强注入 `neverRefuseOutOfStage = true` 策略（优先关联已学滚动复习，超前问题照常完整解答不拒答）。
-3. 若 Agent 返回了新造例句或长难句拆解卡片，用户点击「一键写入词库」即可直接调用 `POST /api/import/**` 落盘 PostgreSQL。
+2. **双轨交互**：若未配置大模型 Key/代理，可点击顶部「一键复制上下文 Prompt」直接复制 `GET /api/agent/study-context` 组装文本交给外部 AI；若已配置，则走 `POST /api/agent/chat` 直连对话。后端强注入 `neverRefuseOutOfStage = true` 策略（优先关联已学滚动复习，超前问题照常完整解答不拒答）。
+3. 若 Agent 返回了新造例句或长难句拆解卡片，用户点击「一键写入词库」或粘贴 JSON 即可直接调用 `POST /api/import/**` 落盘 PostgreSQL。
 
 ---
 
@@ -273,15 +273,17 @@ backend/src/main/java/com/kaoyan/boya/
 | | `GET /api/phases` · `GET /api/phases/current` | 获取全 5 阶段列表 / 获取当前生效阶段（含倒计时） |
 | | `PUT /api/phases/{code}` | 在线修改阶段起止日期、专注时长、目标留存率 |
 | | `POST /api/phases/override/{code}` · `POST /api/phases/auto` | 手动切换阶段 / 恢复日期自动判定 |
-| **专注与热力图** | `POST /api/focus/start` · `POST /api/focus/{id}/complete` | 开始专注块（落库时间戳）/ 完成并提交质量自评 |
-| | `POST /api/focus/{id}/abandon` · `POST /api/focus/backfill` | 中途放弃标记 / 限当日心流补录 |
-| | `GET /api/heatmap?subject=ALL&from=...&to=...` | 获取 13 个月热力矩阵（支持按单科过滤） |
+| **专注与热力图** | `GET /api/focus/running` · `POST /api/focus/start` | 查询未结束僵尸块 / 开始专注块（落库时间戳） |
+| | `POST /api/focus/{id}/complete` · `POST /api/focus/{id}/abandon` | 完成并提交质量自评 / 中途放弃标记 |
+| | `POST /api/focus/backfill` | 限当前学习日（04:00 界线）心流补录 |
+| | `GET /api/heatmap?subject=ALL&from=...&to=...` | 获取 13 个月实时聚合热力矩阵（支持按单科过滤） |
 | | `GET /api/insights/weekly` | 周度科研体检数据（四科占比、FSRS 首次通过率、精力趋势） |
 | **习惯与随笔** | `GET /api/habits/today` · `POST /api/habits/today/toggle` | 获取当日习惯闭环 / 勾选完成项与 Brain Dump |
 | | `POST /api/habits/today/neural-replay` | 累加当日 15 秒神经重放完成次数 |
-| | `GET / PUT /api/journal/{date}` · `GET /api/journal/calendar` | 读写某日随笔（含战绩快照）/ 按月拉取写作与心情标记 |
-| **英语 FSRS & 导入** | `GET /api/cards/due` · `GET /api/cards/search` | 拉取待复习队列（支持交错与缓冲）/ 检索词库 |
-| | `POST /api/cards/{id}/review` · `POST /api/cards/{id}/suspend` | 提交 1–4 评分更新 DSR / 永久挂起或恢复 |
+| | `GET / PUT /api/journal/{date}` · `POST /api/journal/{date}/sync-snapshot` | 读写某日随笔 / 刷新当日最新战绩快照 |
+| | `GET /api/journal/calendar` | 按月拉取写作与心情标记 |
+| **英语 FSRS & 导入** | `GET /api/cards/due` · `GET /api/cards/search` | 拉取待复习队列（按 priority 与缓冲策略）/ 检索含已挂起词 |
+| | `POST /api/cards/{id}/review` · `POST /api/cards/{id}/suspend` | 提交 1–4 评分更新 DSR / 切换挂起与恢复状态 |
 | | `GET /api/roots` · `GET /api/roots/{id}/cards` | 浏览词根家族继承树 |
 | | `POST /api/import/vocab-pack` · `POST /api/import/sentences` | AI 零笔记批量导入词根、多例句词汇与长难句 |
 | **Agent 与保险箱** | `GET /api/agent/study-context` · `POST /api/agent/chat` | 获取学习上下文快照 / 右侧伴读对话编排 |
