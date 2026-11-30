@@ -507,7 +507,7 @@ onUnmounted(() => {
                 :min="0"
                 :max="100"
                 placeholder="华为睡眠分"
-                style="width: 108px"
+                style="width: 132px"
               />
               <div class="mini-seg">
                 <button :class="{ active: napMode === 'NONE' }" @click="napMode = 'NONE'">无午休</button>
