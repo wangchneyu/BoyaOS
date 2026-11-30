@@ -1,9 +1,20 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
-import { CalendarRange, Compass, Cpu, DatabaseBackup, Download, ShieldAlert } from 'lucide-vue-next'
+import {
+  CalendarRange,
+  Compass,
+  Cpu,
+  DatabaseBackup,
+  Download,
+  HeartHandshake,
+  Plus,
+  ShieldAlert,
+  Trash2
+} from 'lucide-vue-next'
 import { usePhaseStore } from '@/stores/phaseStore'
 import { api } from '@/api'
+import type { AgentMemory } from '@/types'
 
 const props = defineProps<{ show: boolean }>()
 const emit = defineEmits<{ (e: 'update:show', v: boolean): void }>()
@@ -11,7 +22,7 @@ const emit = defineEmits<{ (e: 'update:show', v: boolean): void }>()
 const message = useMessage()
 const phaseStore = usePhaseStore()
 
-type TabKey = 'status' | 'phases' | 'agent' | 'backup'
+type TabKey = 'status' | 'phases' | 'companion' | 'agent' | 'backup'
 const activeTab = ref<TabKey>('status')
 const exporting = ref(false)
 
@@ -22,6 +33,35 @@ const llmBaseUrl = ref('https://api.deepseek.com/v1')
 const llmModel = ref('deepseek-v4.1-flash')
 const llmProxyHost = ref('')
 const llmProxyPort = ref(0)
+
+// V2 陪伴与起居设置
+const cityName = ref('北京')
+const cityLat = ref(39.9042)
+const cityLon = ref(116.4074)
+const shareJournalMood = ref(false)
+const memories = ref<AgentMemory[]>([])
+const newMemCategory = ref<AgentMemory['category']>('HABIT')
+const newMemContent = ref('')
+
+const cityPresets = [
+  { name: '北京', lat: 39.9042, lon: 116.4074 },
+  { name: '上海', lat: 31.2304, lon: 121.4737 },
+  { name: '武汉', lat: 30.5928, lon: 114.3055 },
+  { name: '南京', lat: 32.0603, lon: 118.7969 },
+  { name: '杭州', lat: 30.2741, lon: 120.1551 },
+  { name: '成都', lat: 30.5728, lon: 104.0668 },
+  { name: '西安', lat: 34.3416, lon: 108.9398 },
+  { name: '广州', lat: 23.1291, lon: 113.2644 }
+]
+
+const memCategoryLabels: Record<string, string> = {
+  STUDY: '学习',
+  SLEEP: '睡眠',
+  DIET: '饮食',
+  CLOTHING: '穿衣',
+  HABIT: '起居',
+  MOOD: '情绪'
+}
 
 const phaseEdits = ref<
   {
@@ -38,6 +78,7 @@ const phaseEdits = ref<
 const tabs: { key: TabKey; label: string; icon: typeof Compass }[] = [
   { key: 'status', label: '备考状态与护栏', icon: Compass },
   { key: 'phases', label: '五阶段时间窗', icon: CalendarRange },
+  { key: 'companion', label: '陪伴与起居记忆', icon: HeartHandshake },
   { key: 'agent', label: 'BoyaAgent 模型', icon: Cpu },
   { key: 'backup', label: '数据备份', icon: DatabaseBackup }
 ]
@@ -57,6 +98,10 @@ const selectedPhaseMode = computed(() => {
     : phaseStore.displayPhase?.phaseCode || '__AUTO__'
 })
 
+async function loadMemories() {
+  memories.value = await api.listMemories()
+}
+
 watch(
   () => props.show,
   (val) => {
@@ -69,6 +114,10 @@ watch(
     llmModel.value = s.llmModel
     llmProxyHost.value = s.llmProxyHost || ''
     llmProxyPort.value = s.llmProxyPort || 0
+    cityName.value = s.cityName || '北京'
+    cityLat.value = s.cityLat ?? 39.9042
+    cityLon.value = s.cityLon ?? 116.4074
+    shareJournalMood.value = Boolean(s.shareJournalMoodWithAgent)
     phaseEdits.value = phaseStore.phases.map((p) => ({
       phaseCode: p.phaseCode,
       phaseName: p.phaseName,
@@ -78,8 +127,28 @@ watch(
       breakMinutes: p.breakMinutes,
       targetRetention: p.targetRetention
     }))
+    void loadMemories()
   }
 )
+
+function pickCity(c: { name: string; lat: number; lon: number }) {
+  cityName.value = c.name
+  cityLat.value = c.lat
+  cityLon.value = c.lon
+}
+
+async function addMemory() {
+  if (!newMemContent.value.trim()) return
+  await api.createMemory({ category: newMemCategory.value, content: newMemContent.value.trim(), pinned: true })
+  newMemContent.value = ''
+  await loadMemories()
+  message.success('已写入个人长期陪伴记忆')
+}
+
+async function removeMemory(id: number) {
+  await api.deleteMemory(id)
+  await loadMemories()
+}
 
 async function handlePhaseModeChange(val: string) {
   if (val === '__AUTO__') {
@@ -122,7 +191,11 @@ async function saveAll() {
       llmBaseUrl: llmBaseUrl.value,
       llmModel: llmModel.value,
       llmProxyHost: llmProxyHost.value,
-      llmProxyPort: llmProxyPort.value
+      llmProxyPort: llmProxyPort.value,
+      cityName: cityName.value,
+      cityLat: cityLat.value,
+      cityLon: cityLon.value,
+      shareJournalMoodWithAgent: shareJournalMood.value
     })
     for (const p of phaseEdits.value) {
       await phaseStore.updatePhaseConfig(p.phaseCode, p)
@@ -141,7 +214,7 @@ async function saveAll() {
     @update:show="emit('update:show', $event)"
     preset="card"
     title="系统设置 · BoyaOS"
-    style="width: 860px; max-width: 94vw"
+    style="width: 880px; max-width: 94vw"
   >
     <div class="settings-shell">
       <!-- 左侧设置导航 -->
@@ -257,7 +330,69 @@ async function saveAll() {
           </div>
         </div>
 
-        <!-- 3. BoyaAgent 模型 -->
+        <!-- 3. V2 陪伴与起居记忆 -->
+        <div v-show="activeTab === 'companion'" class="tab-panel">
+          <div class="panel-heading">所在城市（驱动 BoyaAgent 天气与穿衣带伞提醒）</div>
+          <div class="setting-card">
+            <div class="city-chips">
+              <button
+                v-for="c in cityPresets"
+                :key="c.name"
+                class="city-chip"
+                :class="{ active: cityName === c.name }"
+                @click="pickCity(c)"
+              >
+                {{ c.name }}
+              </button>
+            </div>
+            <div class="grid-3" style="margin-top: 10px">
+              <label class="mini-field">
+                <span>城市名</span>
+                <n-input v-model:value="cityName" size="small" />
+              </label>
+              <label class="mini-field">
+                <span>纬度 (Lat)</span>
+                <n-input-number v-model:value="cityLat" size="small" :step="0.01" />
+              </label>
+              <label class="mini-field">
+                <span>经度 (Lon)</span>
+                <n-input-number v-model:value="cityLon" size="small" :step="0.01" />
+              </label>
+            </div>
+          </div>
+
+          <div class="panel-heading" style="margin-top: 16px">个人长期陪伴记忆（让 BoyaAgent 懂你的吃穿住行学）</div>
+          <div class="setting-card">
+            <div class="mem-add-row">
+              <n-select
+                v-model:value="newMemCategory"
+                size="small"
+                style="width: 96px"
+                :options="Object.entries(memCategoryLabels).map(([k, v]) => ({ label: v, value: k }))"
+              />
+              <n-input
+                v-model:value="newMemContent"
+                size="small"
+                placeholder="例如：我不吃香菜 / 晚上 11:30 睡 / 焦虑时喜欢被直接拆解行动步骤"
+                @keydown.enter="addMemory"
+              />
+              <n-button size="small" type="primary" @click="addMemory">
+                <template #icon><Plus :size="14" /></template>
+                记住
+              </n-button>
+            </div>
+
+            <div class="mem-list">
+              <div v-for="m in memories" :key="m.id" class="mem-item">
+                <n-tag size="tiny" :bordered="false" type="info">{{ memCategoryLabels[m.category] || m.category }}</n-tag>
+                <span class="mem-text">{{ m.content }}</span>
+                <Trash2 :size="13" class="mem-del" @click="removeMemory(m.id)" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. BoyaAgent 模型 -->
         <div v-show="activeTab === 'agent'" class="tab-panel">
           <div class="panel-heading">BoyaAgent 模型网关设置</div>
           <div class="setting-card">
@@ -282,14 +417,14 @@ async function saveAll() {
           </div>
         </div>
 
-        <!-- 4. 数据备份 -->
+        <!-- 5. 数据备份 -->
         <div v-show="activeTab === 'backup'" class="tab-panel">
           <div class="panel-heading">本地数据备份与快照导出</div>
           <div class="setting-card">
             <div class="setting-row">
               <div>
                 <div class="setting-title">导出全量 JSON 快照</div>
-                <div class="setting-desc">包含五阶段配置、专注记录、英语 FSRS 词库与复习历史、放空随笔，可用于跨设备迁移或定期冷备。</div>
+                <div class="setting-desc">包含五阶段配置、专注记录、英语 FSRS 词库与复习历史、放空随笔与体能数据，可用于跨设备迁移或定期冷备。</div>
               </div>
               <n-button type="primary" :loading="exporting" @click="exportBackup">
                 <template #icon><Download :size="15" /></template>
@@ -313,9 +448,9 @@ async function saveAll() {
 <style scoped>
 .settings-shell {
   display: grid;
-  grid-template-columns: 176px 1fr;
+  grid-template-columns: 184px 1fr;
   gap: 18px;
-  height: min(460px, 66vh);
+  height: min(480px, 68vh);
   overflow: hidden;
 }
 
@@ -408,6 +543,67 @@ async function saveAll() {
   height: 1px;
   background: var(--border-subtle);
   margin: 14px 0;
+}
+
+.city-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.city-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 34, 0.7);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.city-chip.active {
+  border-color: #2dd4bf;
+  background: rgba(45, 212, 191, 0.16);
+  color: #5eead4;
+}
+
+.mem-add-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.mem-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.mem-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 34, 0.65);
+  border: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+}
+
+.mem-text {
+  flex: 1;
+  color: #e2e8f0;
+}
+
+.mem-del {
+  color: var(--text-secondary);
+  cursor: pointer;
+  opacity: 0.65;
+}
+
+.mem-del:hover {
+  color: #f87171;
+  opacity: 1;
 }
 
 .hint-box {

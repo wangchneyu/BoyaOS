@@ -1,20 +1,29 @@
 import { del, get, post, put } from './client'
 import type {
+  AgentMemory,
   AgentMessage,
   AgentSession,
   AppSetting,
+  CompanionBriefing,
   CurrentPhaseView,
   DailyHabitLog,
   DueQueueResponse,
   FocusSessionLog,
   FsrsCardView,
+  GraphView,
   HeatmapResponse,
+  HuaweiImportResult,
   JournalCalendarItem,
   JournalView,
+  KnowledgeEdge,
+  KnowledgeNode,
   RootFamilySummary,
   StudyContextSnapshot,
   StudyPhaseConfig,
-  WeeklyInsights
+  WeatherBrief,
+  WeeklyInsights,
+  WeeklyWellnessView,
+  WellnessPayload
 } from '@/types'
 
 export const api = {
@@ -74,5 +83,41 @@ export const api = {
   listAgentSessions: () => get<AgentSession[]>('/api/agent/sessions'),
   listAgentMessages: (sessionId: number) => get<AgentMessage[]>(`/api/agent/sessions/${sessionId}/messages`),
   deleteAgentSession: (sessionId: number) => del<void>(`/api/agent/sessions/${sessionId}`),
-  exportSnapshot: () => get<Record<string, unknown>>('/api/export/snapshot')
+  exportSnapshot: () => get<Record<string, unknown>>('/api/export/snapshot'),
+
+  // V2: 408 Knowledge Graph
+  getGraph: () => get<GraphView>('/api/graph'),
+  updateGraphNode: (id: number, body: Partial<{ masteryStatus: string; title: string; summaryTags: string[]; posX: number; posY: number }>) =>
+    put<KnowledgeNode>(`/api/graph/nodes/${id}`, body),
+  createGraphNode: (body: { subject: string; title: string; summaryTags?: string[]; posX?: number; posY?: number }) =>
+    post<KnowledgeNode>('/api/graph/nodes', body),
+  deleteGraphNode: (id: number) => del<void>(`/api/graph/nodes/${id}`),
+  createGraphEdge: (body: { sourceNodeId: number; targetNodeId: number; relationType: string; description?: string }) =>
+    post<KnowledgeEdge>('/api/graph/edges', body),
+  deleteGraphEdge: (id: number) => del<void>(`/api/graph/edges/${id}`),
+
+  // V2: Wellness (Sleep + Diet + Huawei Watch Import)
+  saveDailyWellness: (date: string, payload: WellnessPayload) =>
+    put<WellnessPayload>(`/api/wellness/${date}`, payload),
+  importHuaweiSleep: async (file: File): Promise<HuaweiImportResult> => {
+    const formData = new FormData()
+    formData.append('file', file)
+    const resp = await fetch('/api/wellness/import/huawei', { method: 'POST', body: formData })
+    const json = await resp.json()
+    if (!resp.ok || json.code !== 0) {
+      throw new Error(json.message || `HTTP ${resp.status}`)
+    }
+    return json.data as HuaweiImportResult
+  },
+  getWeeklyWellness: () => get<WeeklyWellnessView>('/api/wellness/weekly'),
+
+  // V2: Companion (Personal Memories + Weather + Briefing)
+  listMemories: () => get<AgentMemory[]>('/api/companion/memories'),
+  createMemory: (body: { category: string; content: string; pinned?: boolean }) =>
+    post<AgentMemory>('/api/companion/memories', body),
+  updateMemory: (id: number, body: Partial<{ category: string; content: string; pinned: boolean }>) =>
+    put<AgentMemory>(`/api/companion/memories/${id}`, body),
+  deleteMemory: (id: number) => del<void>(`/api/companion/memories/${id}`),
+  getWeather: () => get<WeatherBrief>('/api/companion/weather'),
+  getBriefing: () => get<CompanionBriefing>('/api/companion/briefing')
 }

@@ -2,6 +2,7 @@ package com.kaoyan.boya.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.kaoyan.boya.common.StudyDayClock;
+import com.kaoyan.boya.domain.entity.AgentMemory;
 import com.kaoyan.boya.domain.entity.DailyJournal;
 import com.kaoyan.boya.domain.entity.FsrsCard;
 import com.kaoyan.boya.domain.entity.KnowledgeEdge;
@@ -25,6 +26,8 @@ public class AgentContextService {
     private final DailyJournalMapper journalMapper;
     private final KnowledgeNodeMapper nodeMapper;
     private final KnowledgeEdgeMapper edgeMapper;
+    private final WellnessService wellnessService;
+    private final CompanionService companionService;
 
     public AgentContextService(
             PhaseSettingService phaseSettingService,
@@ -32,13 +35,17 @@ public class AgentContextService {
             FsrsCardMapper cardMapper,
             DailyJournalMapper journalMapper,
             KnowledgeNodeMapper nodeMapper,
-            KnowledgeEdgeMapper edgeMapper) {
+            KnowledgeEdgeMapper edgeMapper,
+            WellnessService wellnessService,
+            CompanionService companionService) {
         this.phaseSettingService = phaseSettingService;
         this.focusHeatmapService = focusHeatmapService;
         this.cardMapper = cardMapper;
         this.journalMapper = journalMapper;
         this.nodeMapper = nodeMapper;
         this.edgeMapper = edgeMapper;
+        this.wellnessService = wellnessService;
+        this.companionService = companionService;
     }
 
     /**
@@ -85,15 +92,32 @@ public class AgentContextService {
                 .mapToInt(DailyJournal::getEnergyScore)
                 .average();
 
-        // 408 知识图谱状态汇总（V1 为空，V2 填充后自动生效）
+        // 408 知识图谱状态汇总
         List<KnowledgeNode> nodes = nodeMapper.selectList(null);
         List<KnowledgeEdge> edges = edgeMapper.selectList(null);
         KnowledgeGraphContext graphContext = buildGraphContext(nodes, edges);
 
+        // V2 身心稳态（睡眠/饮食）+ 天气穿衣 + 个人长期记忆
+        WellnessService.WeeklyWellnessView weeklyWellness = wellnessService.getWeeklyWellness();
+        CompanionService.WeatherBrief weather = companionService.getWeatherBrief();
+        List<String> personalMemories = companionService.listMemories().stream()
+                .filter(m -> Boolean.TRUE.equals(m.getPinned()))
+                .map(m -> "[" + m.getCategory() + "] " + m.getContent())
+                .toList();
+        WellnessContext wellnessContext = new WellnessContext(
+                weeklyWellness.avgSleepHours(),
+                weeklyWellness.avgSleepScore(),
+                weeklyWellness.huaweiImportedDays(),
+                weeklyWellness.carbCrashDays(),
+                weeklyWellness.lateCaffeineDays(),
+                weeklyWellness.insights(),
+                weather
+        );
+
         AgentPolicy policy = new AgentPolicy(
                 "SOFT_CONTEXT_BRIDGING",
                 true,
-                "优先结合用户当前阶段与已完成知识点做关联迁移和滚动复习；若用户提问涉及未开始阶段或超前知识点，必须正常完整解答，绝不拒绝或报错，仅可顺带补充它在知识体系中的前置联系。"
+                "你是用户的全维个人考研陪伴（吃穿住行学）：优先结合当前阶段、408图谱、近期睡眠/饮食与天气穿衣给出有温度的建议；若用户提问涉及未开始阶段或超前知识点，必须正常完整解答，绝不拒绝或报错，仅可顺带补充前置知识联系。"
         );
 
         return new StudyContextSnapshot(
@@ -115,6 +139,8 @@ public class AgentContextService {
                 sentenceDue,
                 stubbornList,
                 graphContext,
+                wellnessContext,
+                personalMemories,
                 policy
         );
     }
@@ -142,6 +168,23 @@ public class AgentContextService {
         if (!ctx.knowledgeGraphContext().completedNodes().isEmpty() || !ctx.knowledgeGraphContext().learningNodes().isEmpty()) {
             sb.append("- 408 图谱已掌握：").append(ctx.knowledgeGraphContext().completedNodes())
               .append(" | 正在学：").append(ctx.knowledgeGraphContext().learningNodes()).append("\n");
+        }
+        if (ctx.wellnessContext() != null) {
+            var w = ctx.wellnessContext();
+            sb.append("- 近7日身心稳态：日均睡眠 ").append(w.avgSleepHours() != null ? w.avgSleepHours() + "h" : "未记录")
+              .append(" | 华为睡眠均分 ").append(w.avgSleepScore() != null ? w.avgSleepScore() : "暂无")
+              .append(" | 午餐高碳水 ").append(w.carbCrashDays()).append("天")
+              .append(" | 14点后咖啡因 ").append(w.lateCaffeineDays()).append("天\n");
+            if (w.weather() != null) {
+                sb.append("- 今日天气与穿衣（").append(w.weather().city()).append("）：")
+                  .append(w.weather().condition()).append(" ").append(w.weather().clothingTip()).append("\n");
+            }
+        }
+        if (ctx.personalMemories() != null && !ctx.personalMemories().isEmpty()) {
+            sb.append("- 个人长期习惯与偏好：\n");
+            for (String mem : ctx.personalMemories()) {
+                sb.append("  * ").append(mem).append("\n");
+            }
         }
         sb.append("【重要准则】").append(ctx.agentPolicy().instruction()).append("\n");
         if (focusContextText != null && !focusContextText.isBlank()) {
@@ -186,6 +229,15 @@ public class AgentContextService {
     public record StubbornWordInfo(Long cardId, String word, String contextMeaning, Integer lapses) {}
     public record WeeklyBalance(int deepBlocks, int passiveBlocks, double weeklyRecallRate, Map<String, Integer> subjectMinutes, Double avgEnergyScore) {}
     public record KnowledgeGraphContext(List<String> completedNodes, List<String> learningNodes, List<String> notStartedNodes, List<String> crossLinksForCurrentLearning) {}
+    public record WellnessContext(
+            Double avgSleepHours,
+            Integer avgSleepScore,
+            int huaweiImportedDays,
+            int carbCrashDays,
+            int lateCaffeineDays,
+            List<String> insights,
+            CompanionService.WeatherBrief weather
+    ) {}
     public record AgentPolicy(String mode, boolean neverRefuseOutOfStage, String instruction) {}
 
     public record StudyContextSnapshot(
@@ -201,6 +253,8 @@ public class AgentContextService {
             int sentenceDueCount,
             List<StubbornWordInfo> stubbornVocab,
             KnowledgeGraphContext knowledgeGraphContext,
+            WellnessContext wellnessContext,
+            List<String> personalMemories,
             AgentPolicy agentPolicy
     ) {}
 }

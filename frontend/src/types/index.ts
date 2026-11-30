@@ -14,6 +14,10 @@ export interface AppSetting {
   llmModel: string
   llmProxyHost: string
   llmProxyPort: number
+  cityName?: string
+  cityLat?: number
+  cityLon?: number
+  shareJournalMoodWithAgent?: boolean
   updatedAt?: string
 }
 
@@ -292,9 +296,130 @@ export interface StudyContextSnapshot {
     notStartedNodes: string[]
     crossLinksForCurrentLearning: string[]
   }
+  wellnessContext?: {
+    avgSleepHours?: number | null
+    avgSleepScore?: number | null
+    huaweiImportedDays: number
+    carbCrashDays: number
+    lateCaffeineDays: number
+    insights: string[]
+    weather?: WeatherBrief | null
+  }
+  personalMemories?: string[]
   agentPolicy: {
     mode: string
     neverRefuseOutOfStage: boolean
     instruction: string
   }
+}
+
+export type MasteryStatus = 'NOT_STARTED' | 'LEARNING' | 'COMPLETED'
+export type Cs408Subject = 'DS' | 'CO' | 'OS' | 'CN'
+
+export interface KnowledgeNode {
+  id: number
+  subject: Cs408Subject
+  nodeCode: string
+  title: string
+  masteryStatus: MasteryStatus
+  summaryTags: string[]
+  posX: number
+  posY: number
+  updatedAt?: string
+}
+
+export interface KnowledgeEdge {
+  id: number
+  sourceNodeId: number
+  targetNodeId: number
+  relationType: 'PREREQUISITE' | 'SHARED_MECHANISM' | 'ANALOGY' | 'EXTENDS'
+  description: string
+}
+
+export interface GraphView {
+  nodes: KnowledgeNode[]
+  edges: KnowledgeEdge[]
+  stats: Record<string, { total: number; completed: number; learning: number; notStarted: number }>
+}
+
+export interface WellnessPayload {
+  sleep?: {
+    source?: 'MANUAL_QUICK' | 'HUAWEI_IMPORT'
+    durationHours?: number | null
+    sleepScore?: number | null
+    nap?: 'NONE' | 'SHORT_20' | 'LONG_40'
+    bedtime?: string
+    wakeTime?: string
+    deepMinutes?: number
+    lightMinutes?: number
+    remMinutes?: number
+    awakeMinutes?: number
+    restingHr?: number
+  }
+  diet?: {
+    breakfast?: 'ATE' | 'SKIPPED'
+    lunch?: 'BALANCED' | 'HIGH_CARB' | 'LIGHT'
+    dinner?: 'NORMAL' | 'HEAVY_LATE'
+    caffeine?: 'NONE' | 'BEFORE_14' | 'AFTER_14'
+    hydrated?: boolean
+    veggiesFruit?: boolean
+    walked?: boolean
+  }
+}
+
+export interface WeeklyWellnessView {
+  from: string
+  to: string
+  avgSleepHours?: number | null
+  avgSleepScore?: number | null
+  huaweiImportedDays: number
+  carbCrashDays: number
+  lateCaffeineDays: number
+  insights: string[]
+  days: {
+    date: string
+    sleepHours?: number | null
+    sleepScore?: number | null
+    deepMinutes?: number | null
+    sleepSource: string
+    lunch: string
+    caffeine: string
+    deepBlocks: number
+    recallRate: number
+  }[]
+}
+
+export interface HuaweiImportResult {
+  importedDays: number
+  dates: string[]
+  message: string
+}
+
+export interface AgentMemory {
+  id: number
+  category: 'STUDY' | 'SLEEP' | 'DIET' | 'CLOTHING' | 'HABIT' | 'MOOD'
+  content: string
+  pinned: boolean
+  updatedAt?: string
+}
+
+export interface WeatherBrief {
+  city: string
+  online: boolean
+  currentTemp?: number | null
+  tempMin?: number | null
+  tempMax?: number | null
+  rainProb: number
+  condition: string
+  clothingTip: string
+}
+
+export interface CompanionBriefing {
+  phaseName: string
+  countdownDays: number
+  weather: WeatherBrief
+  avgSleepHours?: number | null
+  avgSleepScore?: number | null
+  suggestBufferMode: boolean
+  lines: string[]
 }

@@ -8,6 +8,7 @@ import {
   CalendarClock,
   Clock,
   Flame,
+  Network,
   NotebookPen,
   Settings,
   Sparkles,
@@ -72,6 +73,7 @@ const navItems = [
   { path: '/focus', name: '专注沉浸室', icon: Timer },
   { path: '/vocab', name: '英语 FSRS', icon: BookOpen },
   { path: '/sentences', name: '长难句剥洋葱', icon: SplitSquareVertical },
+  { path: '/graph', name: '408 知识图谱', icon: Network },
   { path: '/journal', name: '放空随笔', icon: NotebookPen },
   { path: '/insights', name: '体检与路线', icon: Activity }
 ]

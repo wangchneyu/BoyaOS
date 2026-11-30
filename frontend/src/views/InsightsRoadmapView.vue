@@ -1,20 +1,30 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import * as echarts from 'echarts'
-import { Lock, Sparkles } from 'lucide-vue-next'
+import { useMessage } from 'naive-ui'
+import { Moon, Network, Sparkles, Upload, Watch } from 'lucide-vue-next'
 import { api } from '@/api'
 import { usePhaseStore } from '@/stores/phaseStore'
 import { useAgentStore } from '@/stores/agentStore'
-import type { WeeklyInsights } from '@/types'
+import type { WeeklyInsights, WeeklyWellnessView } from '@/types'
 
+const router = useRouter()
+const message = useMessage()
 const phaseStore = usePhaseStore()
 const agentStore = useAgentStore()
 
 const insights = ref<WeeklyInsights | null>(null)
+const wellness = ref<WeeklyWellnessView | null>(null)
+const importingHuawei = ref(false)
+const fileInputRef = ref<HTMLInputElement | null>(null)
+
 const subjectChartRef = ref<HTMLElement | null>(null)
 const trendChartRef = ref<HTMLElement | null>(null)
+const wellnessChartRef = ref<HTMLElement | null>(null)
 let chartA: echarts.ECharts | null = null
 let chartB: echarts.ECharts | null = null
+let chartC: echarts.ECharts | null = null
 
 const subjectNames: Record<string, string> = {
   MATH: '数学一',
@@ -24,16 +34,42 @@ const subjectNames: Record<string, string> = {
   POLITICS: '政治'
 }
 
-async function loadInsights() {
-  insights.value = await api.getWeeklyInsights()
-  agentStore.setPageFocus('WEEKLY', insights.value as unknown as Record<string, unknown>, '周度科研体检与五阶段路线')
+async function loadAll() {
+  const [ins, well] = await Promise.all([api.getWeeklyInsights(), api.getWeeklyWellness()])
+  insights.value = ins
+  wellness.value = well
+  agentStore.setPageFocus(
+    'WEEKLY',
+    { insights: ins, wellness: well },
+    '周度科研体检、睡眠效率与五阶段路线'
+  )
   await nextTick()
   renderCharts()
 }
 
+function triggerHuaweiUpload() {
+  fileInputRef.value?.click()
+}
+
+async function handleHuaweiFileChange(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  importingHuawei.value = true
+  try {
+    const res = await api.importHuaweiSleep(file)
+    message.success(res.message)
+    await loadAll()
+  } catch (err) {
+    message.error((err as Error).message)
+  } finally {
+    importingHuawei.value = false
+    input.value = ''
+  }
+}
+
 function renderCharts() {
-  if (!insights.value) return
-  if (subjectChartRef.value) {
+  if (insights.value && subjectChartRef.value) {
     chartA?.dispose()
     chartA = echarts.init(subjectChartRef.value)
     const entries = Object.entries(insights.value.subjectMinutes)
@@ -52,7 +88,7 @@ function renderCharts() {
       ]
     })
   }
-  if (trendChartRef.value) {
+  if (insights.value && trendChartRef.value) {
     chartB?.dispose()
     chartB = echarts.init(trendChartRef.value)
     const trend = insights.value.dailyTrend
@@ -82,12 +118,59 @@ function renderCharts() {
       ]
     })
   }
+  if (wellness.value && wellnessChartRef.value) {
+    chartC?.dispose()
+    chartC = echarts.init(wellnessChartRef.value)
+    const days = wellness.value.days
+    chartC.setOption({
+      backgroundColor: 'transparent',
+      tooltip: { trigger: 'axis' },
+      legend: { data: ['睡眠时长(h)', '自主输出块', '华为睡眠分'], textStyle: { color: '#94a3b8' } },
+      xAxis: {
+        type: 'category',
+        data: days.map((d) => d.date.slice(5)),
+        axisLabel: { color: '#94a3b8' }
+      },
+      yAxis: [
+        { type: 'value', name: '小时/块', min: 0, max: 11, axisLabel: { color: '#94a3b8' }, splitLine: { lineStyle: { color: '#1e293b' } } },
+        { type: 'value', name: '睡眠分', min: 0, max: 100, axisLabel: { color: '#94a3b8' }, splitLine: { show: false } }
+      ],
+      series: [
+        {
+          name: '睡眠时长(h)',
+          type: 'line',
+          smooth: true,
+          connectNulls: true,
+          data: days.map((d) => d.sleepHours ?? null),
+          itemStyle: { color: '#a78bfa' },
+          areaStyle: { color: 'rgba(167, 139, 250, 0.14)' }
+        },
+        {
+          name: '自主输出块',
+          type: 'bar',
+          barMaxWidth: 22,
+          data: days.map((d) => d.deepBlocks),
+          itemStyle: { color: '#2dd4bf' }
+        },
+        {
+          name: '华为睡眠分',
+          type: 'line',
+          yAxisIndex: 1,
+          smooth: true,
+          connectNulls: true,
+          data: days.map((d) => d.sleepScore ?? null),
+          itemStyle: { color: '#f59e0b' }
+        }
+      ]
+    })
+  }
 }
 
-onMounted(loadInsights)
+onMounted(loadAll)
 onUnmounted(() => {
   chartA?.dispose()
   chartB?.dispose()
+  chartC?.dispose()
 })
 </script>
 
@@ -103,20 +186,75 @@ onUnmounted(() => {
             FSRS 累计 {{ insights.totalFsrsReviews }} 次（真实提取通过率 {{ Math.round(insights.weeklyRecallRate * 100) }}%）
           </div>
         </div>
-        <n-button
-          size="small"
-          type="primary"
-          secondary
-          @click="agentStore.openWithFocus('WEEKLY', insights as any, '本周科研体检诊断')"
-        >
-          <template #icon><Sparkles :size="14" /></template>
-          让 BoyaAgent 诊断本周
-        </n-button>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap">
+          <n-button size="small" secondary @click="router.push('/graph')">
+            <template #icon><Network :size="14" /></template>
+            打开 408 知识图谱
+          </n-button>
+          <n-button
+            size="small"
+            type="primary"
+            secondary
+            @click="agentStore.openWithFocus('WEEKLY', { insights, wellness } as any, '本周科研与身心体检诊断')"
+          >
+            <template #icon><Sparkles :size="14" /></template>
+            让 BoyaAgent 诊断本周
+          </n-button>
+        </div>
       </div>
 
       <div class="charts-grid">
         <div ref="subjectChartRef" class="chart-box" />
         <div ref="trendChartRef" class="chart-box" />
+      </div>
+    </div>
+
+    <!-- V2 周日身心与睡眠效率体检（华为手表方案二联动） -->
+    <div class="boya-card wellness-card">
+      <div class="sec-head">
+        <div>
+          <div class="sec-title" style="display: flex; align-items: center; gap: 8px">
+            <Moon :size="16" color="#a78bfa" />
+            <span>周日身心与睡眠效率体检（华为手表联动）</span>
+          </div>
+          <div class="sec-sub" v-if="wellness">
+            日均睡眠 <b style="color: #e2e8f0">{{ wellness.avgSleepHours != null ? wellness.avgSleepHours + 'h' : '未记录' }}</b> ·
+            华为睡眠均分 <b style="color: #fbbf24">{{ wellness.avgSleepScore ?? '—' }}</b> ·
+            华为精修 {{ wellness.huaweiImportedDays }} 天 ·
+            午餐晕碳 {{ wellness.carbCrashDays }} 天 ·
+            14点后咖啡因 {{ wellness.lateCaffeineDays }} 天
+          </div>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 8px">
+          <input
+            ref="fileInputRef"
+            type="file"
+            accept=".zip,.json"
+            style="display: none"
+            @change="handleHuaweiFileChange"
+          />
+          <n-button size="small" type="primary" :loading="importingHuawei" @click="triggerHuaweiUpload">
+            <template #icon><Upload :size="14" /></template>
+            导入华为运动健康 ZIP / JSON
+          </n-button>
+        </div>
+      </div>
+
+      <div class="wellness-grid">
+        <div ref="wellnessChartRef" class="chart-box" />
+        <div class="diag-panel" v-if="wellness">
+          <div class="diag-head">
+            <Watch :size="14" color="#5eead4" />
+            <span>自动生理-效率关联结论</span>
+          </div>
+          <ul class="diag-list">
+            <li v-for="(line, idx) in wellness.insights" :key="idx">{{ line }}</li>
+          </ul>
+          <div class="diag-tip">
+            平时周一至周六在「放空随笔」底部 3 秒微录；周日导一次华为隐私中心健康包（ZIP 或睡眠 JSON）拖入上方按钮，即可自动覆盖精修深睡与静息心率。
+          </div>
+        </div>
       </div>
     </div>
 
@@ -152,18 +290,6 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
-    </div>
-
-    <!-- V2 408 Obsidian 知识图谱槽位预告 -->
-    <div class="boya-card v2-slot">
-      <div class="v2-head">
-        <Lock :size="16" color="#94a3b8" />
-        <span>V2 扩展预留：408 王道 Obsidian 知识图谱 & 每日饮食分析（2027.02 Phase 1 起解锁）</span>
-      </div>
-      <p class="v2-desc">
-        数据库 `knowledge_node`、`knowledge_edge` 与 Agent 上下文接口 `GET /api/agent/study-context` 已就绪：
-        未来将直接预置标准王道 408 考纲图谱骨架（免手建，点选状态即可），供 BoyaAgent 在学习操作系统/计网时主动关联数据结构与计组做滚动复习，且严格保证超前提问绝不拒答。
-      </p>
     </div>
   </div>
 </template>
@@ -201,8 +327,54 @@ onUnmounted(() => {
   gap: 14px;
 }
 
+.wellness-grid {
+  display: grid;
+  grid-template-columns: 1.35fr 0.85fr;
+  gap: 16px;
+  align-items: stretch;
+}
+
 .chart-box {
   height: 250px;
+}
+
+.diag-panel {
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: rgba(12, 17, 24, 0.55);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.diag-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #5eead4;
+}
+
+.diag-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12.5px;
+  color: #e2e8f0;
+  line-height: 1.55;
+  flex: 1;
+}
+
+.diag-tip {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-subtle);
 }
 
 .phase-grid {
@@ -262,28 +434,9 @@ onUnmounted(() => {
   margin-top: 4px;
 }
 
-.v2-slot {
-  border-style: dashed;
-  opacity: 0.9;
-}
-
-.v2-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.v2-desc {
-  margin: 8px 0 0;
-  font-size: 12px;
-  color: var(--text-secondary);
-  line-height: 1.65;
-}
-
 @media (max-width: 960px) {
-  .charts-grid {
+  .charts-grid,
+  .wellness-grid {
     grid-template-columns: 1fr;
   }
 }

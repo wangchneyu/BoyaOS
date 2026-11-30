@@ -3,19 +3,23 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useMessage } from 'naive-ui'
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Feather,
   Flame,
   Maximize2,
   Minimize2,
+  Moon,
   RefreshCw,
   Save,
   Sparkles,
-  Utensils
+  Utensils,
+  Watch
 } from 'lucide-vue-next'
 import { api } from '@/api'
-import type { JournalCalendarItem, JournalView } from '@/types'
+import type { JournalCalendarItem, JournalView, WellnessPayload } from '@/types'
 
 const route = useRoute()
 const message = useMessage()
@@ -46,6 +50,24 @@ const content = ref('')
 const moodScore = ref<number | null>(null)
 const energyScore = ref<number | null>(null)
 const saving = ref(false)
+
+// V2 睡眠与脑力饮食微录（3秒睡眠 + 5秒饮食）
+const wellnessExpanded = ref(true)
+const savingWellness = ref(false)
+const sleepSource = ref<'MANUAL_QUICK' | 'HUAWEI_IMPORT'>('MANUAL_QUICK')
+const sleepHours = ref<number>(7.5)
+const sleepScore = ref<number | null>(null)
+const napMode = ref<'NONE' | 'SHORT_20' | 'LONG_40'>('NONE')
+const huaweiDeepMin = ref<number | null>(null)
+const huaweiBedWake = ref<string>('')
+
+const dietBreakfast = ref<'ATE' | 'SKIPPED'>('ATE')
+const dietLunch = ref<'BALANCED' | 'HIGH_CARB' | 'LIGHT'>('BALANCED')
+const dietDinner = ref<'NORMAL' | 'HEAVY_LATE'>('NORMAL')
+const dietCaffeine = ref<'NONE' | 'BEFORE_14' | 'AFTER_14'>('NONE')
+const dietHydrated = ref(true)
+const dietVeggies = ref(true)
+const dietWalked = ref(false)
 
 const activeMonthKey = computed(
   () => `${viewYear.value}-${String(viewMonth.value).padStart(2, '0')}`
@@ -142,6 +164,54 @@ async function loadJournalForDate() {
   moodScore.value = jv.entry?.moodScore ?? null
   energyScore.value = jv.entry?.energyScore ?? null
   lastSavedAt.value = jv.entry?.updatedAt ? jv.entry.updatedAt.slice(11, 16) : ''
+
+  const wp = (jv.entry?.dietPayload || {}) as WellnessPayload
+  sleepSource.value = wp.sleep?.source === 'HUAWEI_IMPORT' ? 'HUAWEI_IMPORT' : 'MANUAL_QUICK'
+  sleepHours.value = typeof wp.sleep?.durationHours === 'number' ? wp.sleep.durationHours : 7.5
+  sleepScore.value = typeof wp.sleep?.sleepScore === 'number' ? wp.sleep.sleepScore : null
+  napMode.value = wp.sleep?.nap || 'NONE'
+  huaweiDeepMin.value = typeof wp.sleep?.deepMinutes === 'number' ? wp.sleep.deepMinutes : null
+  huaweiBedWake.value =
+    wp.sleep?.bedtime && wp.sleep?.wakeTime ? `${wp.sleep.bedtime} ~ ${wp.sleep.wakeTime}` : ''
+
+  dietBreakfast.value = wp.diet?.breakfast || 'ATE'
+  dietLunch.value = wp.diet?.lunch || 'BALANCED'
+  dietDinner.value = wp.diet?.dinner || 'NORMAL'
+  dietCaffeine.value = wp.diet?.caffeine || 'NONE'
+  dietHydrated.value = wp.diet?.hydrated ?? true
+  dietVeggies.value = wp.diet?.veggiesFruit ?? true
+  dietWalked.value = wp.diet?.walked ?? false
+}
+
+function buildWellnessPayload(): WellnessPayload {
+  return {
+    sleep: {
+      source: sleepSource.value,
+      durationHours: sleepHours.value,
+      sleepScore: sleepScore.value,
+      nap: napMode.value
+    },
+    diet: {
+      breakfast: dietBreakfast.value,
+      lunch: dietLunch.value,
+      dinner: dietDinner.value,
+      caffeine: dietCaffeine.value,
+      hydrated: dietHydrated.value,
+      veggiesFruit: dietVeggies.value,
+      walked: dietWalked.value
+    }
+  }
+}
+
+async function saveWellnessOnly() {
+  if (savingWellness.value) return
+  savingWellness.value = true
+  try {
+    await api.saveDailyWellness(selectedDate.value, buildWellnessPayload())
+    message.success('今日睡眠与脑力饮食已记录')
+  } finally {
+    savingWellness.value = false
+  }
 }
 
 async function loadCalendar() {
@@ -152,6 +222,7 @@ async function save() {
   if (saving.value) return
   saving.value = true
   try {
+    await api.saveDailyWellness(selectedDate.value, buildWellnessPayload())
     journalView.value = await api.saveJournal(selectedDate.value, {
       title: title.value,
       content: content.value,
@@ -400,9 +471,80 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div class="diet-footnote">
-        <Utensils :size="13" />
-        <span>V2 预留：每日饮食、饮水与午休体能追踪将直接挂在此处，关联分析下午 14:00 专注状态</span>
+      <!-- V2 睡眠（方案一 · 3秒微录）与脑力稳态饮食（5秒点选） -->
+      <div class="wellness-panel">
+        <div class="wp-head" @click="wellnessExpanded = !wellnessExpanded">
+          <div class="wp-title">
+            <Moon :size="14" color="#5eead4" />
+            <span>睡眠与脑力饮食微录</span>
+            <span v-if="sleepSource === 'HUAWEI_IMPORT'" class="hw-badge">
+              <Watch :size="11" /> 华为手表精修
+              <template v-if="huaweiDeepMin"> · 深睡 {{ huaweiDeepMin }}m</template>
+              <template v-if="huaweiBedWake"> · {{ huaweiBedWake }}</template>
+            </span>
+          </div>
+          <div class="wp-head-right">
+            <n-button size="tiny" secondary type="primary" :loading="savingWellness" @click.stop="saveWellnessOnly">
+              保存体能
+            </n-button>
+            <ChevronUp v-if="wellnessExpanded" :size="15" />
+            <ChevronDown v-else :size="15" />
+          </div>
+        </div>
+
+        <div v-show="wellnessExpanded" class="wp-body">
+          <!-- 睡眠 3 秒条 -->
+          <div class="wp-row">
+            <span class="wp-label"><Moon :size="12" /> 睡眠</span>
+            <div class="wp-controls">
+              <div class="slider-box">
+                <span class="boya-mono" style="color: #5eead4; min-width: 38px">{{ sleepHours.toFixed(1) }}h</span>
+                <n-slider v-model:value="sleepHours" :min="4" :max="10.5" :step="0.5" style="width: 120px" />
+              </div>
+              <n-input-number
+                v-model:value="sleepScore"
+                size="tiny"
+                :min="0"
+                :max="100"
+                placeholder="华为睡眠分"
+                style="width: 108px"
+              />
+              <div class="mini-seg">
+                <button :class="{ active: napMode === 'NONE' }" @click="napMode = 'NONE'">无午休</button>
+                <button :class="{ active: napMode === 'SHORT_20' }" @click="napMode = 'SHORT_20'">午休20m</button>
+                <button :class="{ active: napMode === 'LONG_40' }" @click="napMode = 'LONG_40'">午休40m+</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 脑力饮食 5 秒条 -->
+          <div class="wp-row">
+            <span class="wp-label"><Utensils :size="12" /> 饮食</span>
+            <div class="wp-controls">
+              <div class="mini-seg">
+                <button :class="{ active: dietBreakfast === 'ATE' }" @click="dietBreakfast = 'ATE'">早餐吃了</button>
+                <button :class="{ active: dietBreakfast === 'SKIPPED' }" @click="dietBreakfast = 'SKIPPED'">跳过早餐</button>
+              </div>
+              <div class="mini-seg">
+                <button :class="{ active: dietLunch === 'BALANCED' }" @click="dietLunch = 'BALANCED'">午·蛋白均衡</button>
+                <button class="warn-opt" :class="{ active: dietLunch === 'HIGH_CARB' }" @click="dietLunch = 'HIGH_CARB'">午·高碳水晕碳</button>
+                <button :class="{ active: dietLunch === 'LIGHT' }" @click="dietLunch = 'LIGHT'">午·轻食</button>
+              </div>
+              <div class="mini-seg">
+                <button :class="{ active: dietDinner === 'NORMAL' }" @click="dietDinner = 'NORMAL'">晚·正常</button>
+                <button class="warn-opt" :class="{ active: dietDinner === 'HEAVY_LATE' }" @click="dietDinner = 'HEAVY_LATE'">过饱/夜宵</button>
+              </div>
+              <div class="mini-seg">
+                <button :class="{ active: dietCaffeine === 'NONE' }" @click="dietCaffeine = 'NONE'">无咖啡因</button>
+                <button :class="{ active: dietCaffeine === 'BEFORE_14' }" @click="dietCaffeine = 'BEFORE_14'">14点前</button>
+                <button class="warn-opt" :class="{ active: dietCaffeine === 'AFTER_14' }" @click="dietCaffeine = 'AFTER_14'">14点后</button>
+              </div>
+              <label class="tiny-check"><input type="checkbox" v-model="dietHydrated" /> 饮水达标</label>
+              <label class="tiny-check"><input type="checkbox" v-model="dietVeggies" /> 蔬果坚果</label>
+              <label class="tiny-check"><input type="checkbox" v-model="dietWalked" /> 散步运动</label>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
   </div>
@@ -841,15 +983,131 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 
-.diet-footnote {
+.wellness-panel {
+  border-top: 1px dashed rgba(148, 163, 184, 0.22);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wp-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: #cbd5e1;
+}
+
+.wp-title {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
+  gap: 7px;
+  font-weight: 600;
+  flex-wrap: wrap;
+}
+
+.hw-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #5eead4;
+  background: rgba(45, 212, 191, 0.12);
+  border: 1px solid rgba(45, 212, 191, 0.3);
+}
+
+.wp-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   color: var(--text-secondary);
-  opacity: 0.72;
-  padding-top: 6px;
-  border-top: 1px dashed rgba(148, 163, 184, 0.12);
+}
+
+.wp-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(12, 17, 24, 0.55);
+  border: 1px solid var(--border-subtle);
+}
+
+.wp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.wp-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  min-width: 48px;
+}
+
+.wp-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+.slider-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mini-seg {
+  display: inline-flex;
+  background: rgba(15, 23, 34, 0.8);
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.mini-seg button {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  padding: 4px 8px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.mini-seg button.active {
+  background: rgba(45, 212, 191, 0.2);
+  color: #5eead4;
+  font-weight: 600;
+}
+
+.mini-seg button.warn-opt.active {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fbbf24;
+}
+
+.tiny-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.tiny-check input {
+  accent-color: #2dd4bf;
 }
 
 @media (max-width: 960px) {

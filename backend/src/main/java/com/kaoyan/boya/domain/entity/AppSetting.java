@@ -20,6 +20,10 @@ public class AppSetting {
     private String llmModel;
     private String llmProxyHost;
     private Integer llmProxyPort;
+    private String cityName;
+    private Double cityLat;
+    private Double cityLon;
+    private Boolean shareJournalMoodWithAgent;
     private OffsetDateTime updatedAt;
 
     public Long getId() { return id; }
@@ -44,6 +48,14 @@ public class AppSetting {
     public void setLlmProxyHost(String llmProxyHost) { this.llmProxyHost = llmProxyHost; }
     public Integer getLlmProxyPort() { return llmProxyPort; }
     public void setLlmProxyPort(Integer llmProxyPort) { this.llmProxyPort = llmProxyPort; }
+    public String getCityName() { return cityName; }
+    public void setCityName(String cityName) { this.cityName = cityName; }
+    public Double getCityLat() { return cityLat; }
+    public void setCityLat(Double cityLat) { this.cityLat = cityLat; }
+    public Double getCityLon() { return cityLon; }
+    public void setCityLon(Double cityLon) { this.cityLon = cityLon; }
+    public Boolean getShareJournalMoodWithAgent() { return shareJournalMoodWithAgent; }
+    public void setShareJournalMoodWithAgent(Boolean shareJournalMoodWithAgent) { this.shareJournalMoodWithAgent = shareJournalMoodWithAgent; }
     public OffsetDateTime getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(OffsetDateTime updatedAt) { this.updatedAt = updatedAt; }
 }

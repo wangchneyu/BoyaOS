@@ -259,6 +259,8 @@ public class BoyaAgentService {
                         "graph", ctx.knowledgeGraphContext(),
                         "policy", ctx.agentPolicy()
                 ));
+                case "get_wellness_and_lifestyle" -> MAPPER.writeValueAsString(ctx.wellnessContext());
+                case "get_personal_memories" -> MAPPER.writeValueAsString(ctx.personalMemories());
                 default -> "{\"error\":\"unknown_tool\"}";
             };
         } catch (Exception e) {
@@ -313,11 +315,12 @@ public class BoyaAgentService {
     private ArrayNode buildInitialMessages(List<AgentMessage> history, JsonNode focusContext, String domain) {
         var ctx = contextService.buildStudyContext();
         String systemPrompt = """
-                你是「筑塔 · BoyaOS」的专属考研伴读助教 BoyaAgent，服务于目标「北京大学计算机学院 081200 学硕（11408）」的备考者。
+                你是「筑塔 · BoyaOS」的全维个人考研陪伴 BoyaAgent，像一位懂技术、懂备考、也关心日常起居的老友，全程陪伴目标「北京大学计算机学院 081200 学硕（11408）」的备考者。
+                你不仅懂用户的学习进度（数学一/408/英一/政治），也懂用户的睡眠（华为手表数据）、脑力饮食（三餐晕碳/咖啡因）、当地天气穿衣以及长期生活习惯。
                 当前所处阶段：%s（%s），距初试 %d 天，缓冲模式：%s。
                 核心准则：
                 1. 【非阻塞原则】严禁因为知识超出当前学习阶段而拒绝回答或报错！即使提问涉及后续 408 未开始章节，也必须直接完整解答，再顺带指出知识联系。
-                2. 【精准关联复习】需要了解用户的学习进度、偏科情况、高频遗忘词或 408 图谱状态时，请主动调用只读工具获取，不要编造数据；绝对不索要也无法读取用户的个人随笔正文。
+                2. 【全维感知与主动关怀】涉及学习状态、睡眠饮食、天气穿衣或个人习惯偏好时，请主动调用只读工具获取真实数据，切忌编造；若发现连续睡眠不足或晕碳明显，给予有温度、可执行的生活与减负建议；绝对不索要用户的私密随笔正文。
                 3. 【可直接入库的制卡规范】如果用户让你为某词扩充真题例句、或者解析一个英一长难句并加入词库，请在回答末尾附带一个带校验格式的块，前端会自动渲染「一键确认写入词库」按钮：
                    - 词汇包格式：```boya-import-vocab\\n{"items":[{"word":"...","phonetic":"...","rootText":"...","examples":[{"en":"...","highlight":"...","source":"BoyaAgent 增补"}],"contextMeaning":"...","polysemyWarning":"...","rootBreakdown":"...","memoryHook":"...","collocations":["..."]}]}\\n```
                    - 长难句格式：```boya-import-sentence\\n{"items":[{"sentence":"完整原句","source":"BoyaAgent 精析","mainTexts":["原句中精确子串1"],"logicSignals":["转折词"],"clauses":[{"type":"从句类型","text":"子串","role":"作用"}],"translation":"中文直译"}]}\\n```
@@ -359,6 +362,8 @@ public class BoyaAgentService {
         tools.add(toolDef("get_stubborn_vocab", "读取用户近期遗忘次数最多的英一顽固词汇"));
         tools.add(toolDef("get_active_focus_item", "读取用户当前屏幕正打开的词汇卡、长难句或热力图信息"));
         tools.add(toolDef("query_408_graph", "查询 408 知识图谱各节点掌握阶段及跨科关联提示（仅作复习参考，超纲绝不拒答）"));
+        tools.add(toolDef("get_wellness_and_lifestyle", "读取用户近7天睡眠（含华为手表精修数据）、饮食晕碳、咖啡因记录以及今日所在城市天气与穿衣建议"));
+        tools.add(toolDef("get_personal_memories", "读取用户记录的个人长期生活习惯、饮食偏好、作息与沟通风格记忆"));
         return tools;
     }
 

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
-import { Copy, KeyRound, Maximize2, Minimize2, Plus, Send, Sparkles, Trash2 } from 'lucide-vue-next'
+import { CloudSun, Copy, KeyRound, Maximize2, Minimize2, Plus, Send, Sparkles, Trash2 } from 'lucide-vue-next'
 import { useAgentStore } from '@/stores/agentStore'
 import { usePhaseStore } from '@/stores/phaseStore'
 import { api } from '@/api'
+import type { CompanionBriefing } from '@/types'
 
 const message = useMessage()
 const agentStore = useAgentStore()
@@ -15,6 +16,20 @@ const showKeyConfig = ref(false)
 const keyDraft = ref(agentStore.localApiKey)
 const msgBoxRef = ref<HTMLElement | null>(null)
 const importingActionIds = ref<Set<number>>(new Set())
+const briefing = ref<CompanionBriefing | null>(null)
+
+watch(
+  () => agentStore.open,
+  async (isOpen) => {
+    if (isOpen) {
+      try {
+        briefing.value = await api.getBriefing()
+      } catch {
+        briefing.value = null
+      }
+    }
+  }
+)
 
 const quickPrompts = computed(() => {
   switch (agentStore.contextDomain) {
@@ -22,10 +37,16 @@ const quickPrompts = computed(() => {
       return ['用词根逻辑对比讲解当前词', '为当前词新造2条真题语境例句并生成入库卡片']
     case 'SENTENCE':
       return ['把这句的从句和修饰关系再拆细一点', '用类似结构再出1句英一长难句并生成入库卡片']
+    case 'CS408':
+      return ['把当前 408 节点和它相连的跨科考点串联讲透', '针对这个节点出 1 道北大 408 风格综合思考题']
     case 'WEEKLY':
-      return ['诊断我这周的专注平衡度与留存率', '针对我的顽固词出一段小故事串联']
+      return ['结合我本周专注、睡眠与饮食状态做一次深度体检', '针对我的顽固词出一段小故事串联']
     default:
-      return ['看看我本周偏科和顽固词情况，给一条调整建议', '解释一下我当前正在看的重点']
+      return [
+        '结合我最近睡眠、天气和学习节奏，给今天提个安排建议',
+        '中午吃什么能稳住下午 408 不晕碳？',
+        '看看我本周偏科和顽固词情况'
+      ]
   }
 })
 
@@ -89,7 +110,7 @@ async function confirmImportAction(msgId: number, action: { kind: 'VOCAB' | 'SEN
         <div class="drawer-head">
           <div style="display: flex; align-items: center; gap: 8px">
             <Sparkles :size="16" color="#2dd4bf" />
-            <span>博雅助教 · BoyaAgent</span>
+            <span>博雅陪伴 · BoyaAgent</span>
             <n-tag size="tiny" :bordered="false" type="success">
               {{ phaseStore.current?.settings.llmModel || 'deepseek-v4.1-flash' }}
             </n-tag>
@@ -125,8 +146,13 @@ async function confirmImportAction(msgId: number, action: { kind: 'VOCAB' | 'SEN
           <div class="ctx-line" v-if="agentStore.studyContext">
             <span>{{ agentStore.studyContext.activePhaseCode }}</span>
             <span>· 7日输出 {{ agentStore.studyContext.weeklyBalance.deepBlocks }}块</span>
-            <span>· 顽固词 {{ agentStore.studyContext.stubbornVocab.length }}个</span>
-            <span class="non-block-tag">超阶段正常作答</span>
+            <span v-if="agentStore.studyContext.wellnessContext?.avgSleepHours">
+              · 均睡 {{ agentStore.studyContext.wellnessContext.avgSleepHours }}h
+            </span>
+            <span v-if="agentStore.studyContext.wellnessContext?.weather?.online">
+              · {{ agentStore.studyContext.wellnessContext.weather.city }} {{ agentStore.studyContext.wellnessContext.weather.condition }}
+            </span>
+            <span class="non-block-tag">吃穿住行学全维陪伴</span>
           </div>
           <div v-if="agentStore.focusSummaryText" class="focus-line">
             当前屏幕焦点：{{ agentStore.focusSummaryText }}
@@ -165,8 +191,17 @@ async function confirmImportAction(msgId: number, action: { kind: 'VOCAB' | 'SEN
         <!-- 对话流 -->
         <div ref="msgBoxRef" class="msg-list">
           <div v-if="agentStore.messages.length === 0" class="empty-hint">
-            <p>你好！我是专属于「筑塔 · BoyaOS」的伴读助教。</p>
-            <p>你可以问英语词根辨析、长难句语法、本周专注诊断，或提前问任意 408 知识（绝不因超阶段拒答）。</p>
+            <div v-if="briefing" class="briefing-card">
+              <div class="bf-head">
+                <CloudSun :size="14" color="#5eead4" />
+                <span>今日陪伴简报 · {{ briefing.phaseName }}</span>
+              </div>
+              <p v-for="(line, idx) in briefing.lines" :key="idx" class="bf-line">{{ line }}</p>
+            </div>
+            <p v-else>你好！我是专属于「筑塔 · BoyaOS」的全维个人考研陪伴 BoyaAgent。</p>
+            <p style="margin-top: 6px; opacity: 0.85">
+              学习（英一/数一/408图谱）、睡眠与华为手表复盘、午餐防晕碳、穿衣带伞或情绪减压，都可以直接聊。
+            </p>
           </div>
 
           <div v-for="m in agentStore.messages" :key="m.id" class="msg-item" :class="m.role">
@@ -302,6 +337,30 @@ async function confirmImportAction(msgId: number, action: { kind: 'VOCAB' | 'SEN
   padding: 14px;
   border: 1px dashed var(--border-subtle);
   border-radius: 10px;
+}
+
+.briefing-card {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: rgba(45, 212, 191, 0.08);
+  border: 1px solid rgba(45, 212, 191, 0.25);
+}
+
+.bf-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #5eead4;
+  margin-bottom: 6px;
+}
+
+.bf-line {
+  margin: 4px 0;
+  font-size: 12px;
+  color: #e2e8f0;
+  line-height: 1.55;
 }
 
 .msg-item {

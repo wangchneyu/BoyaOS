@@ -47,6 +47,10 @@ public class PhaseSettingService {
         if (req.llmModel() != null) s.setLlmModel(req.llmModel().trim());
         if (req.llmProxyHost() != null) s.setLlmProxyHost(req.llmProxyHost().trim());
         if (req.llmProxyPort() != null) s.setLlmProxyPort(Math.max(0, req.llmProxyPort()));
+        if (req.cityName() != null && !req.cityName().isBlank()) s.setCityName(req.cityName().trim());
+        if (req.cityLat() != null) s.setCityLat(req.cityLat());
+        if (req.cityLon() != null) s.setCityLon(req.cityLon());
+        if (req.shareJournalMoodWithAgent() != null) s.setShareJournalMoodWithAgent(req.shareJournalMoodWithAgent());
         s.setUpdatedAt(OffsetDateTime.now());
         settingMapper.updateById(s);
         return s;
@@ -155,7 +159,11 @@ public class PhaseSettingService {
             String llmBaseUrl,
             String llmModel,
             String llmProxyHost,
-            Integer llmProxyPort
+            Integer llmProxyPort,
+            String cityName,
+            Double cityLat,
+            Double cityLon,
+            Boolean shareJournalMoodWithAgent
     ) {}
 
     public record PhaseUpdateReq(
