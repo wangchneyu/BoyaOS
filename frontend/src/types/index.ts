@@ -163,8 +163,21 @@ export interface RootFamily {
 
 export interface VocabExample {
   en: string
+  cn?: string
   highlight: string
   source: string
+}
+
+export interface DictTrans {
+  pos: string
+  cn: string
+  en: string
+}
+
+export interface DictRelWord {
+  pos: string
+  word: string
+  cn: string
 }
 
 export interface ClauseItem {
@@ -184,6 +197,7 @@ export interface FsrsCardView {
   frontPayload: {
     word?: string
     phonetic?: string
+    ukPhonetic?: string
     examples?: VocabExample[]
     sentence?: string
     source?: string
@@ -194,6 +208,8 @@ export interface FsrsCardView {
     rootBreakdown?: string
     memoryHook?: string
     collocations?: string[]
+    relWords?: DictRelWord[]
+    trans?: DictTrans[]
     mainTexts?: string[]
     logicSignals?: string[]
     clauses?: ClauseItem[]
@@ -216,6 +232,33 @@ export interface DueQueueResponse {
   newTotal: number
   reviewedToday: number
   cards: FsrsCardView[]
+}
+
+export interface CardSnapshot {
+  cardId: number
+  difficulty: number
+  stability: number
+  reps: number
+  lapses: number
+  state: 'NEW' | 'LEARNING' | 'REVIEW' | 'RELEARNING'
+  dueAt: string
+  lastReviewAt?: string | null
+}
+
+export interface ReviewCardResponse {
+  card: FsrsCardView
+  scheduledDays: number
+  reviewLogId?: number | null
+  previousSnapshot?: CardSnapshot | null
+}
+
+export interface UpdateCardNoteReq {
+  contextMeaning?: string
+  polysemyWarning?: string
+  rootBreakdown?: string
+  memoryHook?: string
+  collocations?: string[]
+  bringForward?: boolean
 }
 
 export interface RootFamilySummary {
@@ -325,6 +368,7 @@ export interface KnowledgeNode {
   summaryTags: string[]
   posX: number
   posY: number
+  noteMd?: string
   updatedAt?: string
 }
 
@@ -336,10 +380,46 @@ export interface KnowledgeEdge {
   description: string
 }
 
+export interface NodeMistakeCount {
+  total: number
+  due: number
+}
+
 export interface GraphView {
   nodes: KnowledgeNode[]
   edges: KnowledgeEdge[]
   stats: Record<string, { total: number; completed: number; learning: number; notStarted: number }>
+  nodeMistakes?: Record<number, NodeMistakeCount>
+}
+
+export type MistakeSubject = 'MATH' | 'CS408' | 'ENGLISH' | 'POLITICS'
+export type MistakeReason = 'CONCEPT_GAP' | 'CALC_ERROR' | 'METHOD_STUCK' | 'TRAP'
+
+export interface MistakeRecordView {
+  id: number
+  subject: MistakeSubject
+  knowledgeNodeId?: number | null
+  knowledgeNodeTitle?: string | null
+  title: string
+  questionText: string
+  mistakeReason: MistakeReason
+  solutionNote: string
+  sourceBook: string
+  masteryLevel: number // 0=待重刷, 1=一刷订正, 2=已拿下
+  dueNow: boolean
+  reviewCount: number
+  nextReviewAt: string
+  lastReviewedAt?: string | null
+  updatedAt?: string
+}
+
+export interface MistakeStats {
+  total: number
+  dueTotal: number
+  masteredTotal: number
+  subjectTotal: Record<string, number>
+  subjectDue: Record<string, number>
+  reasonCounts: Record<string, number>
 }
 
 export interface WellnessPayload {
@@ -422,4 +502,78 @@ export interface CompanionBriefing {
   avgSleepScore?: number | null
   suggestBufferMode: boolean
   lines: string[]
+}
+
+export interface DictEntry {
+  word: string
+  phonetic: string
+  ukPhonetic?: string
+  trans: DictTrans[]
+  contextMeaning: string
+  examples: VocabExample[]
+  collocations: string[]
+  memoryHook: string
+  relWords: DictRelWord[]
+  isCore?: boolean
+  coreRank?: number | null
+  fullRank?: number | null
+}
+
+export interface DictStats {
+  coreTotal: number
+  fullTotal: number
+  coreImported: number
+  fullImported: number
+  inQueueTotal: number
+  newCount: number
+  learningCount: number
+  reviewCount: number
+  suspendedCount: number
+  stubbornCount: number
+}
+
+export interface DictSearchResult {
+  entry: DictEntry
+  inQueue: boolean
+  cardId?: number | null
+  cardState?: string | null
+  suspended: boolean
+  reps: number
+  lapses: number
+}
+
+export interface BookImportResult {
+  book: string
+  created: number
+  merged: number
+  skipped: number
+  remainingNew: number
+}
+
+export interface AddDictWordReq {
+  word: string
+  phonetic?: string
+  contextMeaning?: string
+  polysemyWarning?: string
+  rootBreakdown?: string
+  memoryHook?: string
+  collocations?: string[]
+  customExampleEn?: string
+  customExampleCn?: string
+  customExampleSource?: string
+  priority?: number
+  bringForward?: boolean
+}
+
+export interface AiDraftCard {
+  sourceEngine: string
+  word: string
+  phonetic: string
+  contextMeaning: string
+  polysemyWarning: string
+  rootBreakdown: string
+  memoryHook: string
+  collocations: string[]
+  exampleEn: string
+  exampleCn: string
 }

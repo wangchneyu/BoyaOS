@@ -23,6 +23,7 @@ public class KnowledgeNode {
 
     private Double posX;
     private Double posY;
+    private String noteMd;
     private OffsetDateTime updatedAt;
 
     public Long getId() { return id; }
@@ -41,6 +42,8 @@ public class KnowledgeNode {
     public void setPosX(Double posX) { this.posX = posX; }
     public Double getPosY() { return posY; }
     public void setPosY(Double posY) { this.posY = posY; }
+    public String getNoteMd() { return noteMd; }
+    public void setNoteMd(String noteMd) { this.noteMd = noteMd; }
     public OffsetDateTime getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(OffsetDateTime updatedAt) { this.updatedAt = updatedAt; }
 }

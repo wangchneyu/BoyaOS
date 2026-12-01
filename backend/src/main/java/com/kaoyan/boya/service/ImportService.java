@@ -14,7 +14,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class ImportService {
@@ -36,12 +38,19 @@ public class ImportService {
         int created = 0;
         int merged = 0;
 
+        Map<String, FsrsCard> existingMap = new HashMap<>();
+        for (FsrsCard c : cardMapper.selectList(new LambdaQueryWrapper<FsrsCard>()
+                .eq(FsrsCard::getDomain, "EN_VOCAB"))) {
+            String w = c.getFrontPayload().path("word").asText("").trim().toLowerCase();
+            if (!w.isEmpty()) existingMap.putIfAbsent(w, c);
+        }
+
         for (VocabItem item : req.items()) {
             if (item.word() == null || item.word().isBlank()) continue;
             String word = item.word().trim();
             Long rootId = resolveOrCreateRoot(item.rootText(), item.rootCoreMeaning(), item.rootLogicNote());
 
-            FsrsCard existing = findVocabByWord(word);
+            FsrsCard existing = existingMap.get(word.toLowerCase());
             if (existing != null) {
                 ObjectNode front = existing.getFrontPayload().deepCopy();
                 ArrayNode examples = front.has("examples") && front.get("examples").isArray()
@@ -51,6 +60,7 @@ public class ImportService {
                         if (ex.en() != null && !containsSentence(examples, ex.en())) {
                             ObjectNode exNode = MAPPER.createObjectNode();
                             exNode.put("en", ex.en().trim());
+                            if (ex.cn() != null && !ex.cn().isBlank()) exNode.put("cn", ex.cn().trim());
                             exNode.put("highlight", ex.highlight() != null ? ex.highlight() : word);
                             exNode.put("source", ex.source() != null ? ex.source() : "AI 增补语境");
                             examples.add(exNode);
@@ -73,6 +83,7 @@ public class ImportService {
                     for (ExampleItem ex : item.examples()) {
                         ObjectNode exNode = MAPPER.createObjectNode();
                         exNode.put("en", ex.en() != null ? ex.en().trim() : "");
+                        if (ex.cn() != null && !ex.cn().isBlank()) exNode.put("cn", ex.cn().trim());
                         exNode.put("highlight", ex.highlight() != null ? ex.highlight() : word);
                         exNode.put("source", ex.source() != null ? ex.source() : "AI 增补语境");
                         examples.add(exNode);
@@ -102,6 +113,7 @@ public class ImportService {
                 card.setState("NEW");
                 card.setDueAt(OffsetDateTime.now());
                 cardMapper.insert(card);
+                existingMap.put(word.toLowerCase(), card);
                 created++;
             }
         }
@@ -159,17 +171,6 @@ public class ImportService {
         return rf.getId();
     }
 
-    private FsrsCard findVocabByWord(String word) {
-        List<FsrsCard> vocabs = cardMapper.selectList(new LambdaQueryWrapper<FsrsCard>()
-                .eq(FsrsCard::getDomain, "EN_VOCAB"));
-        for (FsrsCard c : vocabs) {
-            if (word.equalsIgnoreCase(c.getFrontPayload().path("word").asText(""))) {
-                return c;
-            }
-        }
-        return null;
-    }
-
     private boolean containsSentence(ArrayNode examples, String en) {
         String clean = en.trim();
         for (JsonNode n : examples) {
@@ -178,7 +179,7 @@ public class ImportService {
         return false;
     }
 
-    public record ExampleItem(String en, String highlight, String source) {}
+    public record ExampleItem(String en, String cn, String highlight, String source) {}
     public record VocabItem(
             String word, String phonetic, String subjectTag, Integer priority,
             String rootText, String rootCoreMeaning, String rootLogicNote,

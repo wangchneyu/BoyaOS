@@ -22,16 +22,19 @@ public class FsrsImportController {
     @GetMapping("/cards/due")
     public ApiResponse<FsrsEngineService.DueQueueResponse> dueQueue(
             @RequestParam(defaultValue = "EN_VOCAB") String domain,
-            @RequestParam(defaultValue = "true") boolean interleaved) {
-        return ApiResponse.ok(fsrsService.getDueQueue(domain, interleaved));
+            @RequestParam(defaultValue = "true") boolean interleaved,
+            @RequestParam(defaultValue = "0") int extraNew,
+            @RequestParam(defaultValue = "false") boolean stubbornOnly) {
+        return ApiResponse.ok(fsrsService.getDueQueue(domain, interleaved, extraNew, stubbornOnly));
     }
 
     @GetMapping("/cards/search")
     public ApiResponse<List<FsrsEngineService.CardView>> search(
             @RequestParam(required = false) String domain,
             @RequestParam(required = false) String q,
-            @RequestParam(required = false) Boolean suspendedOnly) {
-        return ApiResponse.ok(fsrsService.searchCards(domain, q, suspendedOnly));
+            @RequestParam(required = false) Boolean suspendedOnly,
+            @RequestParam(required = false) Boolean stubbornOnly) {
+        return ApiResponse.ok(fsrsService.searchCards(domain, q, suspendedOnly, stubbornOnly));
     }
 
     @PostMapping("/cards/{id}/review")
@@ -39,6 +42,18 @@ public class FsrsImportController {
             @PathVariable Long id,
             @RequestBody FsrsEngineService.ReviewReq req) {
         return ApiResponse.ok(fsrsService.reviewCard(id, req));
+    }
+
+    @PostMapping("/cards/review-undo")
+    public ApiResponse<FsrsEngineService.CardView> undoReview(@RequestBody FsrsEngineService.UndoReviewReq req) {
+        return ApiResponse.ok(fsrsService.undoReview(req));
+    }
+
+    @PutMapping("/cards/{id}/note")
+    public ApiResponse<FsrsEngineService.CardView> updateNote(
+            @PathVariable Long id,
+            @RequestBody FsrsEngineService.UpdateCardNoteReq req) {
+        return ApiResponse.ok(fsrsService.updateCardNote(id, req));
     }
 
     @PostMapping("/cards/{id}/suspend")

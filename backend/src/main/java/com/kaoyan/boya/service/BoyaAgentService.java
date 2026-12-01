@@ -261,6 +261,10 @@ public class BoyaAgentService {
                 ));
                 case "get_wellness_and_lifestyle" -> MAPPER.writeValueAsString(ctx.wellnessContext());
                 case "get_personal_memories" -> MAPPER.writeValueAsString(ctx.personalMemories());
+                case "get_recent_mistakes" -> MAPPER.writeValueAsString(Map.of(
+                        "stats", ctx.mistakeStats(),
+                        "dueMistakes", ctx.dueMistakes()
+                ));
                 default -> "{\"error\":\"unknown_tool\"}";
             };
         } catch (Exception e) {
@@ -364,6 +368,7 @@ public class BoyaAgentService {
         tools.add(toolDef("query_408_graph", "查询 408 知识图谱各节点掌握阶段及跨科关联提示（仅作复习参考，超纲绝不拒答）"));
         tools.add(toolDef("get_wellness_and_lifestyle", "读取用户近7天睡眠（含华为手表精修数据）、饮食晕碳、咖啡因记录以及今日所在城市天气与穿衣建议"));
         tools.add(toolDef("get_personal_memories", "读取用户记录的个人长期生活习惯、饮食偏好、作息与沟通风格记忆"));
+        tools.add(toolDef("get_recent_mistakes", "读取用户数学一/408等各科待重刷错题清单与错因统计"));
         return tools;
     }
 

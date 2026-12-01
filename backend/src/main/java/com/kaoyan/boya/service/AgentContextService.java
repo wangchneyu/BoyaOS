@@ -28,6 +28,7 @@ public class AgentContextService {
     private final KnowledgeEdgeMapper edgeMapper;
     private final WellnessService wellnessService;
     private final CompanionService companionService;
+    private final MistakeService mistakeService;
 
     public AgentContextService(
             PhaseSettingService phaseSettingService,
@@ -37,7 +38,8 @@ public class AgentContextService {
             KnowledgeNodeMapper nodeMapper,
             KnowledgeEdgeMapper edgeMapper,
             WellnessService wellnessService,
-            CompanionService companionService) {
+            CompanionService companionService,
+            MistakeService mistakeService) {
         this.phaseSettingService = phaseSettingService;
         this.focusHeatmapService = focusHeatmapService;
         this.cardMapper = cardMapper;
@@ -46,6 +48,7 @@ public class AgentContextService {
         this.edgeMapper = edgeMapper;
         this.wellnessService = wellnessService;
         this.companionService = companionService;
+        this.mistakeService = mistakeService;
     }
 
     /**
@@ -114,10 +117,14 @@ public class AgentContextService {
                 weather
         );
 
+        MistakeService.MistakeStats mistakeStats = mistakeService.getStats();
+        List<MistakeService.MistakeView> dueMistakes = mistakeService.listMistakes(null, null, null, true, null, null)
+                .stream().limit(8).toList();
+
         AgentPolicy policy = new AgentPolicy(
                 "SOFT_CONTEXT_BRIDGING",
                 true,
-                "你是用户的全维个人考研陪伴（吃穿住行学）：优先结合当前阶段、408图谱、近期睡眠/饮食与天气穿衣给出有温度的建议；若用户提问涉及未开始阶段或超前知识点，必须正常完整解答，绝不拒绝或报错，仅可顺带补充前置知识联系。"
+                "你是用户的全维个人考研陪伴（吃穿住行学）：优先结合当前阶段、408图谱、数一/408错题短板、近期睡眠/饮食与天气穿衣给出有温度的建议；若用户提问涉及未开始阶段或超前知识点，必须正常完整解答，绝不拒绝或报错，仅可顺带补充前置知识联系。"
         );
 
         return new StudyContextSnapshot(
@@ -141,6 +148,8 @@ public class AgentContextService {
                 graphContext,
                 wellnessContext,
                 personalMemories,
+                mistakeStats,
+                dueMistakes,
                 policy
         );
     }
@@ -255,6 +264,8 @@ public class AgentContextService {
             KnowledgeGraphContext knowledgeGraphContext,
             WellnessContext wellnessContext,
             List<String> personalMemories,
+            MistakeService.MistakeStats mistakeStats,
+            List<MistakeService.MistakeView> dueMistakes,
             AgentPolicy agentPolicy
     ) {}
 }

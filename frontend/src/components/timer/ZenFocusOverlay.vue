@@ -5,6 +5,7 @@ import { Check, CloudRain, Coffee, Maximize, Minimize, Square, VolumeX, Waves } 
 import { useTimerStore } from '@/stores/timerStore'
 import { useAmbientSound, type AmbientKind } from '@/composables/useAmbientSound'
 import { playGentleChime } from '@/composables/useChime'
+import { api } from '@/api'
 import type { QualityMode } from '@/types'
 
 const message = useMessage()
@@ -12,7 +13,18 @@ const timerStore = useTimerStore()
 const ambient = useAmbientSound()
 
 const isFullscreen = ref(false)
+const sessionTakeaway = ref('')
 const bjClock = ref('')
+
+function getStudyToday(): string {
+  const now = new Date(Date.now() - 4 * 3600 * 1000)
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(now)
+}
 let bjTimer: number | null = null
 
 const bjFmt = new Intl.DateTimeFormat('zh-CN', {
@@ -86,8 +98,31 @@ function cycleAmbient(next: AmbientKind) {
 }
 
 async function handleSettle(quality: QualityMode, enterRest: boolean) {
+  const subj = subjectLabels[timerStore.subject] || timerStore.subject
+  const takeaway = sessionTakeaway.value.trim()
   await timerStore.settleQuality(quality, enterRest)
-  message.success(quality === 'DEEP_OUTPUT' ? '高质量自主输出已计入战力热力图！' : '已诚实记录本次专注')
+  if (takeaway) {
+    const todayStr = getStudyToday()
+    try {
+      const jv = await api.getJournal(todayStr)
+      const prev = jv.entry?.content || ''
+      const stamp = new Date().toTimeString().slice(0, 5)
+      const snippet = `【${stamp} ${subj}收获】\n${takeaway}`
+      const nextContent = prev.trim() ? `${prev.trim()}\n\n${snippet}` : snippet
+      await api.saveJournal(todayStr, {
+        title: jv.entry?.title || '',
+        content: nextContent,
+        moodScore: jv.entry?.moodScore ?? null,
+        energyScore: jv.entry?.energyScore ?? null
+      })
+      sessionTakeaway.value = ''
+      message.success('专注已结算，收获已同步至今日「放空随笔」！')
+    } catch {
+      message.success(quality === 'DEEP_OUTPUT' ? '高质量自主输出已计入战力热力图！' : '已诚实记录本次专注')
+    }
+  } else {
+    message.success(quality === 'DEEP_OUTPUT' ? '高质量自主输出已计入战力热力图！' : '已诚实记录本次专注')
+  }
   if (!enterRest) {
     ambient.stop()
   }
@@ -254,6 +289,13 @@ onUnmounted(() => {
         <div class="q-title">纯听网课 / 状态游离</div>
         <div class="q-desc">诚实降级，当日热力图封顶 Lv.2</div>
       </button>
+    </div>
+    <div class="takeaway-box">
+      <n-input
+        v-model:value="sessionTakeaway"
+        size="small"
+        placeholder="顺手记 1 句本块最通透/卡壳的地方（可选，自动追加进今日放空随笔）"
+      />
     </div>
     <div v-if="!timerStore.isFinished" class="quality-footer">
       <n-button size="small" quaternary @click="timerStore.pendingQualitySession = null">
@@ -548,6 +590,10 @@ onUnmounted(() => {
 .quality-option.passive:hover {
   border-color: rgba(148, 163, 184, 0.6);
   background: rgba(30, 41, 59, 0.6);
+}
+
+.takeaway-box {
+  margin-top: 12px;
 }
 
 .q-title {

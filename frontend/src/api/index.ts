@@ -1,12 +1,18 @@
-import { del, get, post, put } from './client'
+import { del, get, post, put, request } from './client'
 import type {
+  AddDictWordReq,
   AgentMemory,
   AgentMessage,
   AgentSession,
+  AiDraftCard,
   AppSetting,
+  BookImportResult,
+  CardSnapshot,
   CompanionBriefing,
   CurrentPhaseView,
   DailyHabitLog,
+  DictSearchResult,
+  DictStats,
   DueQueueResponse,
   FocusSessionLog,
   FsrsCardView,
@@ -17,9 +23,15 @@ import type {
   JournalView,
   KnowledgeEdge,
   KnowledgeNode,
+  MistakeReason,
+  MistakeRecordView,
+  MistakeStats,
+  MistakeSubject,
+  ReviewCardResponse,
   RootFamilySummary,
   StudyContextSnapshot,
   StudyPhaseConfig,
+  UpdateCardNoteReq,
   WeatherBrief,
   WeeklyInsights,
   WeeklyWellnessView,
@@ -64,12 +76,25 @@ export const api = {
   getJournalCalendar: (month: string) => get<JournalCalendarItem[]>(`/api/journal/calendar?month=${month}`),
 
   // FSRS & Import
-  getDueQueue: (domain: 'EN_VOCAB' | 'EN_SENTENCE', interleaved = true) =>
-    get<DueQueueResponse>(`/api/cards/due?domain=${domain}&interleaved=${interleaved}`),
-  searchCards: (domain = '', q = '', suspendedOnly = false) =>
-    get<FsrsCardView[]>(`/api/cards/search?domain=${domain}&q=${encodeURIComponent(q)}&suspendedOnly=${suspendedOnly}`),
+  getDueQueue: (
+    domain: 'EN_VOCAB' | 'EN_SENTENCE',
+    interleaved = true,
+    extraNew = 0,
+    stubbornOnly = false
+  ) =>
+    get<DueQueueResponse>(
+      `/api/cards/due?domain=${domain}&interleaved=${interleaved}&extraNew=${extraNew}&stubbornOnly=${stubbornOnly}`
+    ),
+  searchCards: (domain = '', q = '', suspendedOnly = false, stubbornOnly = false) =>
+    get<FsrsCardView[]>(
+      `/api/cards/search?domain=${domain}&q=${encodeURIComponent(q)}&suspendedOnly=${suspendedOnly}&stubbornOnly=${stubbornOnly}`
+    ),
   reviewCard: (id: number, rating: number, interleaved = true) =>
-    post<{ card: FsrsCardView; scheduledDays: number }>(`/api/cards/${id}/review`, { rating, interleaved }),
+    post<ReviewCardResponse>(`/api/cards/${id}/review`, { rating, interleaved }),
+  undoReviewCard: (reviewLogId: number | null | undefined, snapshot: CardSnapshot) =>
+    post<FsrsCardView>('/api/cards/review-undo', { reviewLogId, snapshot }),
+  updateCardNote: (id: number, body: UpdateCardNoteReq) =>
+    put<FsrsCardView>(`/api/cards/${id}/note`, body),
   toggleSuspend: (id: number, suspended?: boolean) =>
     post<FsrsCardView>(`/api/cards/${id}/suspend${suspended !== undefined ? `?suspended=${suspended}` : ''}`),
   listRoots: () => get<RootFamilySummary[]>('/api/roots'),
@@ -87,14 +112,62 @@ export const api = {
 
   // V2: 408 Knowledge Graph
   getGraph: () => get<GraphView>('/api/graph'),
-  updateGraphNode: (id: number, body: Partial<{ masteryStatus: string; title: string; summaryTags: string[]; posX: number; posY: number }>) =>
-    put<KnowledgeNode>(`/api/graph/nodes/${id}`, body),
+  updateGraphNode: (
+    id: number,
+    body: Partial<{ masteryStatus: string; title: string; summaryTags: string[]; posX: number; posY: number; noteMd: string }>
+  ) => put<KnowledgeNode>(`/api/graph/nodes/${id}`, body),
   createGraphNode: (body: { subject: string; title: string; summaryTags?: string[]; posX?: number; posY?: number }) =>
     post<KnowledgeNode>('/api/graph/nodes', body),
   deleteGraphNode: (id: number) => del<void>(`/api/graph/nodes/${id}`),
   createGraphEdge: (body: { sourceNodeId: number; targetNodeId: number; relationType: string; description?: string }) =>
     post<KnowledgeEdge>('/api/graph/edges', body),
   deleteGraphEdge: (id: number) => del<void>(`/api/graph/edges/${id}`),
+
+  // V2.5: Full-Subject Mistakes & Spaced Re-Practice
+  listMistakes: (params?: {
+    subject?: string
+    nodeId?: number
+    reason?: string
+    dueOnly?: boolean
+    masteryLevel?: number
+    q?: string
+  }) => {
+    const sp = new URLSearchParams()
+    if (params?.subject && params.subject !== 'ALL') sp.set('subject', params.subject)
+    if (params?.nodeId) sp.set('nodeId', String(params.nodeId))
+    if (params?.reason && params.reason !== 'ALL') sp.set('reason', params.reason)
+    if (params?.dueOnly) sp.set('dueOnly', 'true')
+    if (params?.masteryLevel !== undefined) sp.set('masteryLevel', String(params.masteryLevel))
+    if (params?.q) sp.set('q', params.q)
+    const qs = sp.toString()
+    return get<MistakeRecordView[]>(`/api/mistakes${qs ? '?' + qs : ''}`)
+  },
+  getMistakeStats: () => get<MistakeStats>('/api/mistakes/stats'),
+  createMistake: (body: {
+    subject: MistakeSubject
+    knowledgeNodeId?: number | null
+    title: string
+    questionText?: string
+    mistakeReason: MistakeReason
+    solutionNote?: string
+    sourceBook?: string
+    dueImmediately?: boolean
+  }) => post<MistakeRecordView>('/api/mistakes', body),
+  updateMistake: (
+    id: number,
+    body: Partial<{
+      subject: MistakeSubject
+      knowledgeNodeId: number | null
+      title: string
+      questionText: string
+      mistakeReason: MistakeReason
+      solutionNote: string
+      sourceBook: string
+    }>
+  ) => put<MistakeRecordView>(`/api/mistakes/${id}`, body),
+  reviewMistake: (id: number, passed: boolean) =>
+    post<MistakeRecordView>(`/api/mistakes/${id}/review`, { passed }),
+  deleteMistake: (id: number) => del<void>(`/api/mistakes/${id}`),
 
   // V2: Wellness (Sleep + Diet + Huawei Watch Import)
   saveDailyWellness: (date: string, payload: WellnessPayload) =>
@@ -119,5 +192,23 @@ export const api = {
     put<AgentMemory>(`/api/companion/memories/${id}`, body),
   deleteMemory: (id: number) => del<void>(`/api/companion/memories/${id}`),
   getWeather: () => get<WeatherBrief>('/api/companion/weather'),
-  getBriefing: () => get<CompanionBriefing>('/api/companion/briefing')
+  getBriefing: () => get<CompanionBriefing>('/api/companion/briefing'),
+
+  // V2.5: Built-in KaoYan Dictionary & Fast Word Capture
+  getDictStats: () => get<DictStats>('/api/dict/stats'),
+  lookupDict: (q = '', scope = 'ALL', limit = 24) =>
+    get<DictSearchResult[]>(`/api/dict/lookup?q=${encodeURIComponent(q)}&scope=${scope}&limit=${limit}`),
+  importDictBook: (book: 'CORE' | 'FULL', limit = 200, mergeExisting = true) =>
+    post<BookImportResult>('/api/dict/import-book', { book, limit, mergeExisting }),
+  addDictWord: (body: AddDictWordReq) =>
+    post<{ action: string; cardId: number; word: string }>('/api/dict/add-word', body),
+  draftUnknownWord: (word: string, sentence = '', apiKey = '') =>
+    request<AiDraftCard>('/api/dict/ai-draft', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(apiKey ? { 'X-LLM-Api-Key': apiKey } : {})
+      },
+      body: JSON.stringify({ word, sentence })
+    })
 }

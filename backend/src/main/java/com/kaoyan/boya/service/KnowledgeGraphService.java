@@ -6,8 +6,10 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.kaoyan.boya.common.BusinessException;
 import com.kaoyan.boya.domain.entity.KnowledgeEdge;
 import com.kaoyan.boya.domain.entity.KnowledgeNode;
+import com.kaoyan.boya.domain.entity.MistakeRecord;
 import com.kaoyan.boya.mapper.KnowledgeEdgeMapper;
 import com.kaoyan.boya.mapper.KnowledgeNodeMapper;
+import com.kaoyan.boya.mapper.MistakeRecordMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,10 +25,15 @@ public class KnowledgeGraphService {
 
     private final KnowledgeNodeMapper nodeMapper;
     private final KnowledgeEdgeMapper edgeMapper;
+    private final MistakeRecordMapper mistakeMapper;
 
-    public KnowledgeGraphService(KnowledgeNodeMapper nodeMapper, KnowledgeEdgeMapper edgeMapper) {
+    public KnowledgeGraphService(
+            KnowledgeNodeMapper nodeMapper,
+            KnowledgeEdgeMapper edgeMapper,
+            MistakeRecordMapper mistakeMapper) {
         this.nodeMapper = nodeMapper;
         this.edgeMapper = edgeMapper;
+        this.mistakeMapper = mistakeMapper;
     }
 
     public GraphView getFullGraph() {
@@ -43,7 +50,26 @@ public class KnowledgeGraphService {
             int learning = (int) subNodes.stream().filter(n -> "LEARNING".equals(n.getMasteryStatus())).count();
             stats.put(s, new SubjectStat(total, completed, learning, total - completed - learning));
         }
-        return new GraphView(nodes, edges, stats);
+
+        List<MistakeRecord> nodeMistakes = mistakeMapper.selectList(new LambdaQueryWrapper<MistakeRecord>()
+                .isNotNull(MistakeRecord::getKnowledgeNodeId));
+        Map<Long, Integer> totalByNode = new HashMap<>();
+        Map<Long, Integer> dueByNode = new HashMap<>();
+        OffsetDateTime now = OffsetDateTime.now();
+        for (MistakeRecord m : nodeMistakes) {
+            Long nid = m.getKnowledgeNodeId();
+            totalByNode.merge(nid, 1, Integer::sum);
+            short lvl = m.getMasteryLevel() != null ? m.getMasteryLevel() : 0;
+            if (lvl < 2 && (m.getNextReviewAt() == null || !m.getNextReviewAt().isAfter(now))) {
+                dueByNode.merge(nid, 1, Integer::sum);
+            }
+        }
+        Map<Long, NodeMistakeCount> mistakeCounts = new LinkedHashMap<>();
+        for (Long nid : totalByNode.keySet()) {
+            mistakeCounts.put(nid, new NodeMistakeCount(totalByNode.getOrDefault(nid, 0), dueByNode.getOrDefault(nid, 0)));
+        }
+
+        return new GraphView(nodes, edges, stats, mistakeCounts);
     }
 
     @Transactional
@@ -69,6 +95,7 @@ public class KnowledgeGraphService {
         }
         if (req.posX() != null) node.setPosX(req.posX());
         if (req.posY() != null) node.setPosY(req.posY());
+        if (req.noteMd() != null) node.setNoteMd(req.noteMd());
         node.setUpdatedAt(OffsetDateTime.now());
         nodeMapper.updateById(node);
         return node;
@@ -139,9 +166,15 @@ public class KnowledgeGraphService {
         edgeMapper.deleteById(id);
     }
 
+    public record NodeMistakeCount(int total, int due) {}
     public record SubjectStat(int total, int completed, int learning, int notStarted) {}
-    public record GraphView(List<KnowledgeNode> nodes, List<KnowledgeEdge> edges, Map<String, SubjectStat> stats) {}
-    public record UpdateNodeReq(String masteryStatus, String title, List<String> summaryTags, Double posX, Double posY) {}
+    public record GraphView(
+            List<KnowledgeNode> nodes,
+            List<KnowledgeEdge> edges,
+            Map<String, SubjectStat> stats,
+            Map<Long, NodeMistakeCount> nodeMistakes
+    ) {}
+    public record UpdateNodeReq(String masteryStatus, String title, List<String> summaryTags, Double posX, Double posY, String noteMd) {}
     public record CreateNodeReq(String subject, String title, List<String> summaryTags, Double posX, Double posY) {}
     public record CreateEdgeReq(Long sourceNodeId, Long targetNodeId, String relationType, String description) {}
 }

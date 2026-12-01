@@ -1,15 +1,29 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowRight, BookOpen, NotebookPen, Play, Sparkles, SplitSquareVertical, Timer } from 'lucide-vue-next'
+import { useMessage } from 'naive-ui'
+import {
+  ArrowRight,
+  BookOpen,
+  CloudSun,
+  Moon,
+  Network,
+  NotebookPen,
+  Play,
+  Shield,
+  Sparkles,
+  SplitSquareVertical,
+  Timer
+} from 'lucide-vue-next'
 import ContributionHeatmap from '@/components/heatmap/ContributionHeatmap.vue'
 import { usePhaseStore } from '@/stores/phaseStore'
 import { useTimerStore } from '@/stores/timerStore'
 import { useAgentStore } from '@/stores/agentStore'
 import { api } from '@/api'
-import type { DailyHabitLog, FocusSessionLog, SubjectType } from '@/types'
+import type { CompanionBriefing, DailyHabitLog, FocusSessionLog, SubjectType, WellnessPayload } from '@/types'
 
 const router = useRouter()
+const message = useMessage()
 const phaseStore = usePhaseStore()
 const agentStore = useAgentStore()
 const timerStore = useTimerStore()
@@ -19,7 +33,37 @@ const habitLog = ref<DailyHabitLog | null>(null)
 const todaySessions = ref<FocusSessionLog[]>([])
 const vocabDueCount = ref(0)
 const sentenceDueCount = ref(0)
+const graphCompletedCount = ref(0)
+const graphTotalCount = ref(28)
 const quickSubject = ref<SubjectType>('MATH')
+
+const todayWellness = ref<WellnessPayload>({})
+const briefing = ref<CompanionBriefing | null>(null)
+const togglingBuffer = ref(false)
+
+const isBufferMode = computed(() => Boolean(phaseStore.current?.settings?.bufferMode))
+
+const radarSummaryText = computed(() => {
+  if (!briefing.value) return '保持稳态节奏，先做完今天最核心的自主输出块。'
+  const w = briefing.value.weather
+  const weatherPart =
+    w && w.online
+      ? `${w.city} ${w.condition}${w.currentTemp !== null && w.currentTemp !== undefined ? ' ' + w.currentTemp + '℃' : ''} · ${w.clothingTip}`
+      : ''
+  const line = briefing.value.lines?.[0] || ''
+  return [weatherPart, line].filter(Boolean).join(' ｜ ') || '今日状态雷达已就绪'
+})
+
+function getStudyToday(): string {
+  const now = new Date(Date.now() - 4 * 3600 * 1000)
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(now)
+}
+const todayStr = getStudyToday()
 
 const activeSchedule = computed(() => phaseStore.displayPhase?.scheduleTemplate || [])
 const deepOutputCount = computed(
@@ -32,6 +76,19 @@ const habitProgress = computed(() => {
   return `${done}/${list.length}`
 })
 
+const wellnessSummaryText = computed(() => {
+  const s = todayWellness.value.sleep
+  const d = todayWellness.value.diet
+  const sleepPart = typeof s?.durationHours === 'number' ? `昨晚睡眠 ${s.durationHours}h` : '睡眠尚未记录'
+  const lunchMap: Record<string, string> = {
+    BALANCED: '午餐稳态均衡',
+    HIGH_CARB: '午餐高碳水注意防困',
+    LIGHT: '午餐轻食'
+  }
+  const lunchPart = d?.lunch ? lunchMap[d.lunch] || '饮食已记' : '饮食待记录'
+  return `${sleepPart} · ${lunchPart}`
+})
+
 const quickSubjects: { label: string; value: SubjectType }[] = [
   { label: '数学一', value: 'MATH' },
   { label: '408', value: 'CS408' },
@@ -41,16 +98,24 @@ const quickSubjects: { label: string; value: SubjectType }[] = [
 ]
 
 async function loadTodayDashboard() {
-  const [habit, sessions, vocabQ, sentQ] = await Promise.all([
+  const [habit, sessions, vocabQ, sentQ, graphView, journalView, brief] = await Promise.all([
     api.getTodayHabits(),
     api.listTodayFocus(),
     api.getDueQueue('EN_VOCAB'),
-    api.getDueQueue('EN_SENTENCE')
+    api.getDueQueue('EN_SENTENCE'),
+    api.getGraph(),
+    api.getJournal(todayStr),
+    api.getBriefing().catch(() => null)
   ])
   habitLog.value = habit
   todaySessions.value = sessions
   vocabDueCount.value = vocabQ.cards.length
   sentenceDueCount.value = sentQ.cards.length
+  graphTotalCount.value = graphView.nodes.length
+  graphCompletedCount.value = graphView.nodes.filter((n) => n.masteryStatus === 'COMPLETED').length
+  todayWellness.value = (journalView.entry?.dietPayload || {}) as WellnessPayload
+  briefing.value = brief
+
   agentStore.setPageFocus(
     'GENERAL',
     { todaySessions: sessions.length, vocabDueCount: vocabQ.cards.length },
@@ -58,9 +123,41 @@ async function loadTodayDashboard() {
   )
 }
 
+async function toggleBufferMode() {
+  togglingBuffer.value = true
+  try {
+    const next = !isBufferMode.value
+    await api.updateSettings({ bufferMode: next })
+    await phaseStore.refresh()
+    const vocabQ = await api.getDueQueue('EN_VOCAB')
+    vocabDueCount.value = vocabQ.cards.length
+    message.success(next ? '已开启低谷保底模式：仅推高危到期卡，守住不断链即可！' : '已切回常规全量复习模式')
+  } finally {
+    togglingBuffer.value = false
+  }
+}
+
 async function handleToggle(key: string) {
   habitLog.value = await api.toggleHabit(key)
   await heatmapRef.value?.loadHeatmap()
+}
+
+function resolveScheduleSubject(raw: string): SubjectType {
+  const s = (raw || '').toUpperCase()
+  if (s.includes('MATH')) return 'MATH'
+  if (s.includes('CS408')) return 'CS408'
+  if (s.includes('ENGLISH')) return 'ENGLISH'
+  if (s.includes('POLITICS')) return 'POLITICS'
+  return 'PREHEAT'
+}
+
+async function launchSlotFocus(rawSubject: string) {
+  const subj = resolveScheduleSubject(rawSubject)
+  quickSubject.value = subj
+  const focusMin = phaseStore.displayPhase?.focusMinutes || 75
+  const breakMin = phaseStore.displayPhase?.breakMinutes || 15
+  await timerStore.startFocus(subj, focusMin, breakMin)
+  message.success(`已按计划启动 ${focusMin}m 禅专注`)
 }
 
 async function launchQuickZen() {
@@ -85,9 +182,30 @@ onMounted(loadTodayDashboard)
     <!-- 上半屏：13 个月全周期战力热力图（全宽置顶） -->
     <ContributionHeatmap ref="heatmapRef" />
 
+    <!-- 95分升华：Boya 晨间雷达与低谷保底防断链开关 -->
+    <div class="boya-card radar-strip">
+      <div class="radar-left">
+        <CloudSun :size="16" color="#5eead4" style="flex-shrink: 0" />
+        <span class="radar-text">{{ radarSummaryText }}</span>
+        <n-tag v-if="briefing?.suggestBufferMode && !isBufferMode" size="tiny" type="warning" :bordered="false">
+          建议开启低谷保底
+        </n-tag>
+      </div>
+      <n-button
+        size="tiny"
+        :type="isBufferMode ? 'warning' : 'default'"
+        :secondary="!isBufferMode"
+        :loading="togglingBuffer"
+        @click="toggleBufferMode"
+      >
+        <template #icon><Shield :size="13" /></template>
+        低谷保底模式：{{ isBufferMode ? '已开启' : '关闭' }}
+      </n-button>
+    </div>
+
     <!-- 下半屏：撑满剩余视口高度，左右双列对称收口 -->
     <div class="action-grid">
-      <!-- 左列：今日考场节奏 + 三大直达入口 -->
+      <!-- 左列：今日考场节奏 + 四大直达入口 -->
       <section class="boya-card col-card">
         <div class="card-head">
           <div class="title-group">
@@ -120,9 +238,10 @@ onMounted(loadTodayDashboard)
               <div class="sch-title">{{ item.title }}</div>
               <div v-if="item.abMode" class="sch-note">AB 日 3h 整块轮换（单日 408 / 双日 英一）</div>
             </div>
-            <n-tag v-if="isCurrentSlot(item.timeRange)" size="tiny" type="success" :bordered="false">
-              进行时段
-            </n-tag>
+            <n-button size="tiny" quaternary type="primary" @click="launchSlotFocus(item.subject)">
+              <template #icon><Play :size="11" /></template>
+              开练
+            </n-button>
           </div>
         </div>
 
@@ -130,39 +249,50 @@ onMounted(loadTodayDashboard)
           <button class="quick-tile" @click="router.push('/vocab')">
             <div class="qt-top">
               <BookOpen :size="14" color="#5eead4" />
-              <span>英一词根待刷</span>
+              <span>英一词根</span>
             </div>
             <div class="qt-bottom boya-mono">
               <b>{{ vocabDueCount }}</b>
-              <ArrowRight :size="14" />
+              <ArrowRight :size="13" />
             </div>
           </button>
 
           <button class="quick-tile" @click="router.push('/sentences')">
             <div class="qt-top">
               <SplitSquareVertical :size="14" color="#5eead4" />
-              <span>长难句剥洋葱</span>
+              <span>长难句</span>
             </div>
             <div class="qt-bottom boya-mono">
               <b>{{ sentenceDueCount }}</b>
-              <ArrowRight :size="14" />
+              <ArrowRight :size="13" />
+            </div>
+          </button>
+
+          <button class="quick-tile" @click="router.push('/graph')">
+            <div class="qt-top">
+              <Network :size="14" color="#5eead4" />
+              <span>408 图谱</span>
+            </div>
+            <div class="qt-bottom boya-mono">
+              <b>{{ graphCompletedCount }}/{{ graphTotalCount }}</b>
+              <ArrowRight :size="13" />
             </div>
           </button>
 
           <button class="quick-tile" @click="router.push('/journal')">
             <div class="qt-top">
               <NotebookPen :size="14" color="#5eead4" />
-              <span>今日放空随笔</span>
+              <span>放空随笔</span>
             </div>
             <div class="qt-bottom">
               <span class="qt-action">写一笔</span>
-              <ArrowRight :size="14" />
+              <ArrowRight :size="13" />
             </div>
           </button>
         </div>
       </section>
 
-      <!-- 右列：今日战绩概览 + 一键禅专注 + 习惯闭环 -->
+      <!-- 右列：今日战绩概览 + 一键禅专注 + 睡眠与饮食专页入口 + 习惯闭环 -->
       <section class="boya-card col-card">
         <div class="card-head">
           <span class="card-title">今日执行与闭环</span>
@@ -211,7 +341,27 @@ onMounted(loadTodayDashboard)
           </button>
         </div>
 
-        <!-- 5 项习惯闭环，均匀铺满剩余空间 -->
+        <!-- 大气直观的「睡眠与饮食」专页直达条 -->
+        <button class="wellness-banner" @click="router.push('/wellness')">
+          <div class="wb-left">
+            <Moon :size="16" color="#a78bfa" />
+            <div>
+              <div class="wb-title">今日睡眠与脑力饮食</div>
+              <div class="wb-sub">{{ wellnessSummaryText }}</div>
+            </div>
+          </div>
+          <span class="wb-cta">
+            去记录
+            <ArrowRight :size="13" />
+          </span>
+        </button>
+
+        <!-- 低谷保底模式心理托底横幅 -->
+        <div v-if="isBufferMode" class="buffer-floor-banner">
+          🛡️ 已开启低谷保底：今天只需守住 <b>1 个自主输出块 + 高危 FSRS 清零</b>，就算稳稳不断链！
+        </div>
+
+        <!-- 5 项习惯闭环 -->
         <div class="habit-list" v-if="habitLog">
           <div
             v-for="item in habitLog.checklistJson"
@@ -248,7 +398,7 @@ onMounted(loadTodayDashboard)
 .col-card {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 13px;
   height: 100%;
   padding: 18px 20px;
 }
@@ -281,7 +431,6 @@ onMounted(loadTodayDashboard)
   border-radius: 999px;
 }
 
-/* 左列：三段考场课表自然撑满 */
 .schedule-list {
   flex: 1;
   display: flex;
@@ -294,7 +443,7 @@ onMounted(loadTodayDashboard)
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 14px 16px;
+  padding: 13px 14px;
   border-radius: 11px;
   background: rgba(12, 17, 24, 0.52);
   border: 1px solid var(--border-subtle);
@@ -323,7 +472,7 @@ onMounted(loadTodayDashboard)
   font-size: 13px;
   font-weight: 600;
   color: #5eead4;
-  min-width: 96px;
+  min-width: 92px;
 }
 
 .sch-main {
@@ -342,11 +491,10 @@ onMounted(loadTodayDashboard)
   margin-top: 3px;
 }
 
-/* 左列底部：三大直达卡片 */
 .quick-nav-strip {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 9px;
   flex-shrink: 0;
 }
 
@@ -354,8 +502,8 @@ onMounted(loadTodayDashboard)
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 10px;
-  padding: 12px 14px;
+  gap: 8px;
+  padding: 11px 12px;
   border-radius: 11px;
   background: rgba(12, 17, 24, 0.58);
   border: 1px solid rgba(45, 212, 191, 0.2);
@@ -373,8 +521,8 @@ onMounted(loadTodayDashboard)
 .qt-top {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
+  gap: 5px;
+  font-size: 11.5px;
   color: var(--text-secondary);
 }
 
@@ -386,7 +534,7 @@ onMounted(loadTodayDashboard)
 }
 
 .qt-bottom b {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 700;
   color: #f8fafc;
 }
@@ -397,7 +545,6 @@ onMounted(loadTodayDashboard)
   color: #e2e8f0;
 }
 
-/* 右列顶部：4 格紧凑指标 */
 .kpi-strip {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -409,7 +556,7 @@ onMounted(loadTodayDashboard)
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 10px 12px;
+  padding: 9px 11px;
   border-radius: 10px;
   background: rgba(12, 17, 24, 0.52);
   border: 1px solid var(--border-subtle);
@@ -434,7 +581,6 @@ onMounted(loadTodayDashboard)
   margin-left: 2px;
 }
 
-/* 右列中段：一体化禅专注发射条 */
 .zen-launch-bar {
   display: flex;
   justify-content: space-between;
@@ -495,12 +641,59 @@ onMounted(loadTodayDashboard)
   transform: translateY(-1px);
 }
 
-/* 右列底段：5 条习惯均匀撑满 */
+.wellness-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  background: rgba(167, 139, 250, 0.07);
+  border: 1px solid rgba(167, 139, 250, 0.26);
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.15s ease;
+  flex-shrink: 0;
+}
+
+.wellness-banner:hover {
+  border-color: rgba(167, 139, 250, 0.6);
+  background: rgba(167, 139, 250, 0.12);
+}
+
+.wb-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wb-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f1f5f9;
+}
+
+.wb-sub {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.wb-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #c4b5fd;
+  flex-shrink: 0;
+}
+
 .habit-list {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
 }
 
 .habit-row {
@@ -509,7 +702,7 @@ onMounted(loadTodayDashboard)
   align-items: center;
   gap: 10px;
   padding: 0 13px;
-  min-height: 38px;
+  min-height: 36px;
   border-radius: 9px;
   background: rgba(12, 17, 24, 0.48);
   border: 1px solid transparent;
@@ -534,5 +727,41 @@ onMounted(loadTodayDashboard)
   .action-grid {
     grid-template-columns: 1fr;
   }
+  .quick-nav-strip {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.radar-strip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  flex-wrap: wrap;
+}
+
+.radar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 240px;
+}
+
+.radar-text {
+  font-size: 12.5px;
+  color: #cbd5e1;
+  line-height: 1.45;
+}
+
+.buffer-floor-banner {
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  color: #fde68a;
+  font-size: 12px;
+  line-height: 1.45;
 }
 </style>

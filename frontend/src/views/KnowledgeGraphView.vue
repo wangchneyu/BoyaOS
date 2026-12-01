@@ -2,10 +2,34 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import ForceGraph, { type LinkObject, type NodeObject } from 'force-graph'
 import { useMessage } from 'naive-ui'
-import { Compass, Link2, Network, Plus, RotateCcw, Search, Sparkles, Trash2 } from 'lucide-vue-next'
+import {
+  BrainCircuit,
+  Compass,
+  Edit3,
+  Eye,
+  FileText,
+  Link2,
+  Maximize2,
+  Network,
+  Plus,
+  RotateCcw,
+  Save,
+  Search,
+  Sparkles,
+  Trash2,
+  X
+} from 'lucide-vue-next'
+import MarkdownView from '@/components/common/MarkdownView.vue'
 import { api } from '@/api'
 import { useAgentStore } from '@/stores/agentStore'
-import type { Cs408Subject, GraphView, KnowledgeEdge, KnowledgeNode, MasteryStatus } from '@/types'
+import { useHotkeys } from '@/composables/useHotkeys'
+import type {
+  Cs408Subject,
+  GraphView,
+  KnowledgeEdge,
+  KnowledgeNode,
+  MasteryStatus
+} from '@/types'
 
 interface FGNode extends NodeObject {
   id: number
@@ -15,6 +39,7 @@ interface FGNode extends NodeObject {
   masteryStatus: MasteryStatus
   summaryTags: string[]
   degree: number
+  hasNote: boolean
 }
 
 interface FGLink extends LinkObject {
@@ -45,6 +70,21 @@ let neighborMap = new Map<number, Set<number>>()
 
 const showNodeModal = ref(false)
 const showEdgeModal = ref(false)
+
+// V2.5: 节点详情双 Tab（考情与笔记 / 考点与双链）
+const inspectorTab = ref<'NOTES' | 'LINKS'>('NOTES')
+const nodeNoteDraft = ref('')
+const noteEditing = ref(false)
+const showSplitNoteModal = ref(false)
+const savingNote = ref(false)
+
+// 考点标签行内增删
+const addingTag = ref(false)
+const newTagInput = ref('')
+
+// 95分升华：15秒闭卷自检通关弹窗 (Recall Gate)
+const showRecallModal = ref(false)
+const recallRevealed = ref(false)
 
 const newNodeForm = ref<{ subject: Cs408Subject; title: string; tagsText: string }>({
   subject: 'DS',
@@ -169,12 +209,17 @@ function rebuildGraphData() {
     prevPos.set(pn.id, { x: pn.x, y: pn.y })
   }
 
-  // 四科宽敞环形初始分布，避免起手重叠
+  // 四科宽敞双环象限初始分布（适配完整 52 节点 408 全考纲星云，避免拥挤重叠）
   const quadAnchor: Record<Cs408Subject, { cx: number; cy: number }> = {
-    DS: { cx: -210, cy: -145 },
-    CO: { cx: 210, cy: -145 },
-    OS: { cx: -210, cy: 145 },
-    CN: { cx: 210, cy: 145 }
+    DS: { cx: -290, cy: -210 },
+    CO: { cx: 290, cy: -210 },
+    OS: { cx: -290, cy: 210 },
+    CN: { cx: 290, cy: 210 }
+  }
+
+  const subjectTotals: Record<string, number> = {}
+  for (const n of visibleNodes) {
+    subjectTotals[n.subject] = (subjectTotals[n.subject] || 0) + 1
   }
 
   const subjectIdxCounter: Record<string, number> = {}
@@ -183,8 +228,9 @@ function rebuildGraphData() {
     const anc = quadAnchor[n.subject] || { cx: 0, cy: 0 }
     const k = subjectIdxCounter[n.subject] || 0
     subjectIdxCounter[n.subject] = k + 1
-    const angle = (k / 7) * Math.PI * 2 + 0.4
-    const radius = 85 + (k % 2) * 35
+    const totalInSubj = Math.max(1, subjectTotals[n.subject] || 13)
+    const angle = (k / totalInSubj) * Math.PI * 2 + (k % 2) * 0.25
+    const radius = k % 2 === 0 ? 88 : 168
     return {
       id: n.id,
       subject: n.subject,
@@ -193,6 +239,7 @@ function rebuildGraphData() {
       masteryStatus: n.masteryStatus,
       summaryTags: n.summaryTags || [],
       degree: deg.get(n.id) || 1,
+      hasNote: Boolean(n.noteMd && n.noteMd.trim()),
       x: old?.x ?? anc.cx + Math.cos(angle) * radius,
       y: old?.y ?? anc.cy + Math.sin(angle) * radius
     }
@@ -291,6 +338,14 @@ function initForceGraph() {
         ctx.stroke()
       }
 
+      // 若该节点已沉淀考情与复盘笔记，在右下方画一个细腻的亮青圆点
+      if (n.hasNote) {
+        ctx.beginPath()
+        ctx.arc(x + r * 0.78, y + r * 0.78, 2.3, 0, 2 * Math.PI)
+        ctx.fillStyle = '#5eead4'
+        ctx.fill()
+      }
+
       // 干净无框文字（Obsidian 原生质感，带轻微文字阴影不糊不脏）
       const fontSize = Math.max(8.5, Math.min(12, 10.5 / Math.pow(globalScale, 0.35)))
       ctx.font = `${isSelected || isHovered ? 600 : 400} ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`
@@ -342,17 +397,17 @@ function initForceGraph() {
       }
     })
 
-  // 强斥力 + 宽松边长 + 节点防碰撞排斥力（彻底告别重叠和死拽）
+  // 强斥力 + 宽松边长 + 节点防碰撞排斥力（适配 52 节点星云呼吸空间）
   const charge = instance.d3Force('charge') as { strength?: (v: number) => { distanceMax?: (d: number) => void } } | undefined
-  charge?.strength?.(-340)?.distanceMax?.(340)
+  charge?.strength?.(-380)?.distanceMax?.(420)
   const linkForce = instance.d3Force('link') as {
     distance?: (fn: (l: FGLink) => number) => { strength?: (v: number) => void }
   } | undefined
-  linkForce?.distance?.((l: FGLink) => (l.isCross ? 165 : 105))?.strength?.(0.28)
+  linkForce?.distance?.((l: FGLink) => (l.isCross ? 175 : 112))?.strength?.(0.28)
 
   // 极轻度中心防飘散 + 强防重叠碰撞力（保证每个节点文字有充足呼吸空间）
   instance.d3Force('antiOverlap', (alpha: number) => {
-    const minDist = 76
+    const minDist = 84
     for (let i = 0; i < currentNodes.length; i++) {
       const a = currentNodes[i]
       // 极轻度向心防止孤立节点飘太远
@@ -438,12 +493,119 @@ async function loadGraph() {
   }
 }
 
-async function setStatus(status: MasteryStatus) {
+async function confirmStatusDirect(status: MasteryStatus) {
   if (!selectedNode.value) return
   const updated = await api.updateGraphNode(selectedNode.value.id, { masteryStatus: status })
+  showRecallModal.value = false
   await loadGraph()
   message.success(`已标记「${updated.title}」为 ${statusMeta[status].label}`)
 }
+
+function openRecallGate() {
+  if (!selectedNode.value) return
+  recallRevealed.value = false
+  showRecallModal.value = true
+}
+
+async function setStatus(status: MasteryStatus) {
+  if (!selectedNode.value) return
+  if (status === 'COMPLETED' && selectedNode.value.masteryStatus !== 'COMPLETED') {
+    openRecallGate()
+    return
+  }
+  await confirmStatusDirect(status)
+}
+
+async function saveNodeNote() {
+  if (!selectedNode.value) return
+  savingNote.value = true
+  try {
+    await api.updateGraphNode(selectedNode.value.id, { noteMd: nodeNoteDraft.value })
+    selectedNode.value.noteMd = nodeNoteDraft.value
+    rebuildGraphData()
+    message.success('考点复盘笔记已保存')
+  } finally {
+    savingNote.value = false
+  }
+}
+
+function insertNoteSnippet(kind: 'TEMPLATE' | 'FORMULA' | 'TABLE' | 'CODE') {
+  const title = selectedNode.value?.title || '本考点'
+  const snippets: Record<typeof kind, string> = {
+    TEMPLATE:
+      `## ${title} · 核心复盘\n\n### 1. 底层逻辑与必背公式\n$$\n\\text{公式推导}\n$$\n\n### 2. 高频坑点（与易混概念区分）\n> ⚠️ 审题最易踩坑点：\n\n### 3. 解题通法 / 代码模板\n- 第一步：\n- 第二步：\n`,
+    FORMULA: `\n$$\nEAT = \\dots\n$$\n`,
+    TABLE: `\n| 方案/算法 | 时间复杂度 | 空间复杂度 | 关键限制 |\n| --- | --- | --- | --- |\n| 方案 A | $O(n\\log n)$ | $O(1)$ |  |\n`,
+    CODE: `\n\`\`\`c\n// 408 算法/伪代码模板\n\n\`\`\`\n`
+  }
+  const prefix = nodeNoteDraft.value && !nodeNoteDraft.value.endsWith('\n') ? '\n' : ''
+  nodeNoteDraft.value += prefix + snippets[kind]
+  noteEditing.value = true
+}
+
+function askAgentDraftNote() {
+  if (!selectedNode.value) return
+  const n = selectedNode.value
+  agentStore.openWithFocus(
+    'CS408',
+    {
+      nodeId: n.id,
+      subject: n.subject,
+      title: n.title,
+      tags: n.summaryTags,
+      currentNote: nodeNoteDraft.value
+    },
+    `请帮我结合历年真题考情，为 408 考点「${n.title}」完善或补充 Markdown 笔记（含核心公式、大题套路与易错坑点）`
+  )
+}
+
+async function addSummaryTag() {
+  if (!selectedNode.value) return
+  const raw = newTagInput.value.trim()
+  if (!raw) {
+    addingTag.value = false
+    return
+  }
+  const next = Array.from(new Set([...(selectedNode.value.summaryTags || []), raw]))
+  await api.updateGraphNode(selectedNode.value.id, { summaryTags: next })
+  selectedNode.value.summaryTags = next
+  newTagInput.value = ''
+  addingTag.value = false
+  rebuildGraphData()
+  message.success(`已添加考点标签「${raw}」`)
+}
+
+async function removeSummaryTag(tag: string) {
+  if (!selectedNode.value) return
+  const next = (selectedNode.value.summaryTags || []).filter((t) => t !== tag)
+  await api.updateGraphNode(selectedNode.value.id, { summaryTags: next })
+  selectedNode.value.summaryTags = next
+  rebuildGraphData()
+}
+
+const nodeNoteDirty = computed(() => {
+  if (!selectedNode.value) return false
+  return (selectedNode.value.noteMd || '') !== nodeNoteDraft.value
+})
+
+watch(
+  selectedNode,
+  (node) => {
+    nodeNoteDraft.value = node?.noteMd || ''
+    noteEditing.value = !(node?.noteMd && node.noteMd.trim())
+    addingTag.value = false
+  },
+  { immediate: true }
+)
+
+useHotkeys((e) => {
+  if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+    if ((inspectorTab.value === 'NOTES' || showSplitNoteModal.value) && selectedNode.value) {
+      e.preventDefault()
+      void saveNodeNote()
+    }
+  }
+})
 
 async function submitNewNode() {
   if (!newNodeForm.value.title.trim()) {
@@ -501,11 +663,13 @@ function askAgentAboutNode() {
   agentStore.openWithFocus(
     'CS408',
     {
+      nodeId: n.id,
       subject: n.subject,
       title: n.title,
       masteryStatus: n.masteryStatus,
       tags: n.summaryTags,
-      crossLinks: links
+      crossLinks: links,
+      noteMd: nodeNoteDraft.value
     },
     `408 节点：${subjectMeta[n.subject]?.name} · ${n.title}`
   )
@@ -516,11 +680,22 @@ watch(subjectFilter, () => {
   setTimeout(() => fg?.zoomToFit(450, 60), 250)
 })
 
+function onExternalNodeNoteUpdated(ev: Event) {
+  const detail = (ev as CustomEvent<{ nodeId?: number; noteMd?: string }>).detail
+  void loadGraph().then(() => {
+    if (detail?.nodeId && selectedNode.value?.id === detail.nodeId) {
+      nodeNoteDraft.value = selectedNode.value.noteMd || detail.noteMd || ''
+    }
+  })
+}
+
 onMounted(() => {
   void loadGraph()
+  window.addEventListener('boya:graph-note-updated', onExternalNodeNoteUpdated)
 })
 
 onUnmounted(() => {
+  window.removeEventListener('boya:graph-note-updated', onExternalNodeNoteUpdated)
   resizeObserver?.disconnect()
   fg?._destructor()
   fg = null
@@ -601,10 +776,10 @@ onUnmounted(() => {
         </div>
 
         <div class="canvas-legend">
-          <span><i class="lg-dot" style="background: #2dd4bf" />实心光晕 = 已掌握</span>
+          <span><i class="lg-dot" style="background: #2dd4bf" />实心 = 已掌握</span>
           <span><i class="lg-dot" style="background: rgba(45,212,191,0.45)" />半透 = 学习中</span>
-          <span><i class="lg-line" />流光连线 = 跨科综合高频桥</span>
-          <span>支持直接拖拽节点体验物理牵引 · 悬停高亮邻居</span>
+          <span><i class="lg-dot" style="background: #5eead4" />右下青点 = 含考情笔记</span>
+          <span><i class="lg-line" />流光连线 = 跨科综合桥</span>
         </div>
       </section>
 
@@ -632,35 +807,144 @@ onUnmounted(() => {
           </button>
         </div>
 
-        <div class="ins-section" v-if="selectedNode.summaryTags?.length">
-          <div class="ins-label">高频考点标签</div>
-          <div class="tag-wrap">
-            <span v-for="t in selectedNode.summaryTags" :key="t" class="exam-tag">{{ t }}</span>
+        <!-- 极简双 Tab：考情与笔记（默认展示）/ 考点与双链 -->
+        <div class="ins-tabs">
+          <button class="ins-tab" :class="{ active: inspectorTab === 'NOTES' }" @click="inspectorTab = 'NOTES'">
+            <FileText :size="12" />
+            <span>考情与笔记{{ nodeNoteDirty ? '*' : '' }}</span>
+          </button>
+          <button class="ins-tab" :class="{ active: inspectorTab === 'LINKS' }" @click="inspectorTab = 'LINKS'">
+            考点与双链 ({{ relatedEdges.length }})
+          </button>
+        </div>
+
+        <!-- Tab 1: 考点与双链 -->
+        <div v-show="inspectorTab === 'LINKS'" class="tab-scroll">
+          <div class="ins-section">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px">
+              <div class="ins-label" style="margin-bottom: 0">高频考点标签</div>
+              <n-button v-if="!addingTag" size="tiny" quaternary @click="addingTag = true">+ 加考点</n-button>
+            </div>
+            <div class="tag-wrap">
+              <span v-for="t in selectedNode.summaryTags || []" :key="t" class="exam-tag">
+                <span>{{ t }}</span>
+                <X :size="11" class="tag-x" @click="removeSummaryTag(t)" />
+              </span>
+              <div v-if="addingTag" style="display: inline-flex; gap: 4px; align-items: center">
+                <n-input
+                  v-model:value="newTagInput"
+                  size="tiny"
+                  placeholder="新考点名..."
+                  style="width: 110px"
+                  @keydown.enter="addSummaryTag"
+                />
+                <n-button size="tiny" type="primary" @click="addSummaryTag">加</n-button>
+                <n-button size="tiny" quaternary @click="addingTag = false">取消</n-button>
+              </div>
+            </div>
+          </div>
+
+          <div class="ins-section links-section">
+            <div class="ins-label">关联双链（{{ relatedEdges.length }}）</div>
+            <div v-if="relatedEdges.length === 0" class="empty-links">暂无双链，可点击右上角「建立双链」补充。</div>
+            <div v-else class="edge-list">
+              <div
+                v-for="item in relatedEdges"
+                :key="item.edge.id"
+                class="edge-item"
+                @click="item.other && focusNodeById(item.other.id)"
+              >
+                <div class="edge-head">
+                  <span class="edge-rel">{{ item.isOutgoing ? '→' : '←' }} {{ relationLabels[item.edge.relationType] }}</span>
+                  <span class="edge-target" :style="{ color: subjectMeta[item.other!.subject]?.color }">
+                    {{ item.other?.title }}
+                  </span>
+                  <Trash2
+                    :size="12"
+                    class="edge-del"
+                    @click.stop="removeEdge(item.edge.id)"
+                  />
+                </div>
+                <div class="edge-desc">{{ item.edge.description }}</div>
+              </div>
+            </div>
           </div>
         </div>
 
-        <div class="ins-section links-section">
-          <div class="ins-label">关联双链（{{ relatedEdges.length }}）</div>
-          <div v-if="relatedEdges.length === 0" class="empty-links">暂无双链，可点击右上角「建立双链」补充。</div>
-          <div v-else class="edge-list">
-            <div
-              v-for="item in relatedEdges"
-              :key="item.edge.id"
-              class="edge-item"
-              @click="item.other && focusNodeById(item.other.id)"
-            >
-              <div class="edge-head">
-                <span class="edge-rel">{{ item.isOutgoing ? '→' : '←' }} {{ relationLabels[item.edge.relationType] }}</span>
-                <span class="edge-target" :style="{ color: subjectMeta[item.other!.subject]?.color }">
-                  {{ item.other?.title }}
-                </span>
-                <Trash2
-                  :size="12"
-                  class="edge-del"
-                  @click.stop="removeEdge(item.edge.id)"
-                />
+        <!-- Tab 2: 专属复盘笔记（Markdown + KaTeX 公式渲染 + 宽屏双栏） -->
+        <div v-show="inspectorTab === 'NOTES'" class="tab-scroll note-tab">
+          <div class="note-toolbar">
+            <div class="nt-left">
+              <button class="nt-btn" :class="{ active: !noteEditing }" @click="noteEditing = false">
+                <Eye :size="12" />
+                <span>渲染预览</span>
+              </button>
+              <button class="nt-btn" :class="{ active: noteEditing }" @click="noteEditing = true">
+                <Edit3 :size="12" />
+                <span>编辑源码</span>
+              </button>
+            </div>
+            <div class="nt-right">
+              <n-button size="tiny" quaternary type="primary" title="15秒闭卷提取自检" @click="openRecallGate">
+                <template #icon><BrainCircuit :size="12" /></template>
+                闭卷自检
+              </n-button>
+              <n-button size="tiny" quaternary title="套用 408 复盘骨架" @click="insertNoteSnippet('TEMPLATE')">
+                模板
+              </n-button>
+              <n-button size="tiny" quaternary title="全屏双栏对照编撰" @click="showSplitNoteModal = true">
+                <template #icon><Maximize2 :size="12" /></template>
+                双栏
+              </n-button>
+            </div>
+          </div>
+
+          <div
+            v-if="!noteEditing"
+            class="note-preview-box"
+            title="双击即可切换编辑"
+            @dblclick="noteEditing = true"
+          >
+            <MarkdownView
+              v-if="nodeNoteDraft.trim()"
+              :content="nodeNoteDraft"
+            />
+            <div v-else class="note-empty-cta">
+              <p>该考点还没有沉淀笔记。支持 Markdown 表格、代码块与 `$...$` / `$$...$$` 数学公式。</p>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: center">
+                <n-button size="tiny" type="primary" secondary @click="insertNoteSnippet('TEMPLATE')">
+                  套用 408 复盘模板
+                </n-button>
+                <n-button size="tiny" secondary @click="askAgentDraftNote">
+                  <template #icon><Sparkles :size="12" /></template>
+                  让助教生成笔记草稿
+                </n-button>
               </div>
-              <div class="edge-desc">{{ item.edge.description }}</div>
+            </div>
+          </div>
+
+          <n-input
+            v-else
+            v-model:value="nodeNoteDraft"
+            type="textarea"
+            class="note-textarea"
+            :autosize="{ minRows: 9, maxRows: 15 }"
+            placeholder="支持 Markdown + $公式$ 写法，例如：$EAT = TLB + 2 \\times Mem$。按 Ctrl+S 快速保存..."
+          />
+
+          <div class="note-actions">
+            <span style="font-size: 11px; color: var(--text-secondary)">
+              {{ nodeNoteDirty ? '有未保存修改 (Ctrl+S)' : '已同步本地库' }}
+            </span>
+            <div style="display: flex; gap: 6px">
+              <n-button size="tiny" quaternary @click="askAgentDraftNote">
+                <template #icon><Sparkles :size="12" /></template>
+                AI 整理
+              </n-button>
+              <n-button size="small" type="primary" :loading="savingNote" @click="saveNodeNote">
+                <template #icon><Save :size="13" /></template>
+                保存笔记
+              </n-button>
             </div>
           </div>
         </div>
@@ -671,6 +955,107 @@ onUnmounted(() => {
         </n-button>
       </aside>
     </div>
+
+    <!-- Obsidian 式宽屏双栏 Markdown + KaTeX 编撰弹窗 -->
+    <n-modal
+      v-model:show="showSplitNoteModal"
+      preset="card"
+      :title="`专属复盘笔记 · ${selectedNode?.title || ''}`"
+      style="width: 960px; max-width: 95vw"
+    >
+      <div class="split-toolbar">
+        <div style="display: flex; gap: 6px; flex-wrap: wrap">
+          <n-button size="tiny" secondary @click="insertNoteSnippet('TEMPLATE')">插入复盘骨架</n-button>
+          <n-button size="tiny" secondary @click="insertNoteSnippet('FORMULA')">$$ 公式块</n-button>
+          <n-button size="tiny" secondary @click="insertNoteSnippet('TABLE')">对比表格</n-button>
+          <n-button size="tiny" secondary @click="insertNoteSnippet('CODE')">C 代码块</n-button>
+        </div>
+        <span style="font-size: 11.5px; color: var(--text-secondary)">
+          支持 GFM 表格与 KaTeX（$...$ / $$...$$） · 按 Ctrl+S 保存
+        </span>
+      </div>
+      <div class="split-editor-grid">
+        <n-input
+          v-model:value="nodeNoteDraft"
+          type="textarea"
+          style="height: 460px"
+          :input-props="{ style: 'height: 448px; font-family: ui-monospace, monospace; font-size: 13px;' }"
+          placeholder="在此输入 Markdown + 公式笔记..."
+        />
+        <div class="split-preview-pane">
+          <MarkdownView :content="nodeNoteDraft" empty-text="右侧实时渲染预览区（输入公式如 $O(n\\log n)$ 查看效果）" />
+        </div>
+      </div>
+      <template #footer>
+        <div style="display: flex; justify-content: space-between; align-items: center">
+          <span style="font-size: 12px; color: var(--text-secondary)">
+            {{ nodeNoteDirty ? '有未保存更改' : '已与数据库同步' }}
+          </span>
+          <div style="display: flex; gap: 8px">
+            <n-button @click="showSplitNoteModal = false">关闭</n-button>
+            <n-button type="primary" :loading="savingNote" @click="saveNodeNote">
+              <template #icon><Save :size="14" /></template>
+              保存笔记 (Ctrl+S)
+            </n-button>
+          </div>
+        </div>
+      </template>
+    </n-modal>
+
+    <!-- 95分升华：15秒闭卷自检通关弹窗（防流畅度错觉） -->
+    <n-modal
+      v-model:show="showRecallModal"
+      preset="card"
+      :title="`15 秒闭卷提取通关 · ${selectedNode?.title || ''}`"
+      style="width: 720px; max-width: 94vw"
+    >
+      <div v-if="!recallRevealed" class="recall-blind-box">
+        <div class="rb-tip">
+          <BrainCircuit :size="18" color="#2dd4bf" />
+          <span>防流畅度错觉：先别看笔记！尝试在脑中或草稿纸上口述以下三问，再点开核对：</span>
+        </div>
+
+        <ol class="rb-prompts">
+          <li>本节核心公式或核心机理是什么？（如复杂度边界、计算式、状态条件）</li>
+          <li>与跨科节点有哪些联动或对比？（{{ relatedEdges.slice(0, 3).map((r) => r.other?.title).join(' / ') || '结合上下游机理' }}）</li>
+          <li>最容易失分的审题坑点是什么？</li>
+        </ol>
+
+        <div v-if="selectedNode?.summaryTags?.length" class="tag-wrap" style="margin-top: 6px">
+          <span style="font-size: 11.5px; color: var(--text-secondary); margin-right: 4px">考点提示：</span>
+          <span v-for="t in selectedNode.summaryTags" :key="t" class="exam-tag">{{ t }}</span>
+        </div>
+
+        <div class="rb-cta-row">
+          <n-button type="primary" size="large" @click="recallRevealed = true">
+            <template #icon><Eye :size="15" /></template>
+            回忆完了，翻开考情笔记核对
+          </n-button>
+        </div>
+      </div>
+
+      <div v-else class="recall-check-box">
+        <div class="recall-note-scroll">
+          <MarkdownView :content="nodeNoteDraft" empty-text="该节点暂未编写笔记" />
+        </div>
+      </div>
+
+      <template #footer>
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px">
+          <n-button size="tiny" quaternary @click="confirmStatusDirect('COMPLETED')">
+            跳过自检直接标为已掌握
+          </n-button>
+          <div style="display: flex; gap: 8px">
+            <n-button type="warning" secondary @click="confirmStatusDirect('LEARNING')">
+              卡壳了，留作学习中
+            </n-button>
+            <n-button type="primary" @click="confirmStatusDirect('COMPLETED')">
+              ✓ 闭卷过关，点亮已掌握
+            </n-button>
+          </div>
+        </div>
+      </template>
+    </n-modal>
 
     <!-- 新增节点弹窗 -->
     <n-modal v-model:show="showNodeModal" preset="card" title="新增 408 知识点节点" style="width: 440px">
@@ -816,7 +1201,7 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr 340px;
+  grid-template-columns: 1fr 370px;
   gap: 14px;
 }
 
@@ -979,12 +1364,25 @@ onUnmounted(() => {
 }
 
 .exam-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 11.5px;
   padding: 3px 9px;
   border-radius: 999px;
   background: rgba(148, 163, 184, 0.1);
   border: 1px solid var(--border-subtle);
   color: #e2e8f0;
+}
+
+.tag-x {
+  cursor: pointer;
+  opacity: 0.55;
+}
+
+.tag-x:hover {
+  opacity: 1;
+  color: #fb7185;
 }
 
 .links-section {
@@ -1052,6 +1450,280 @@ onUnmounted(() => {
   font-size: 11.5px;
   color: var(--text-secondary);
   line-height: 1.45;
+}
+
+.ins-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+  background: rgba(12, 17, 24, 0.72);
+  padding: 4px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+}
+
+.ins-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ins-tab.active {
+  background: rgba(45, 212, 191, 0.16);
+  color: #5eead4;
+  font-weight: 600;
+}
+
+.m-cnt {
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.15);
+}
+
+.m-cnt.hot {
+  background: rgba(244, 63, 94, 0.2);
+  color: #fda4af;
+}
+
+.tab-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.note-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.nm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nm-item {
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: rgba(12, 17, 24, 0.65);
+  border: 1px solid var(--border-subtle);
+}
+
+.nm-item.due {
+  border-color: rgba(244, 63, 94, 0.35);
+}
+
+.nm-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #f8fafc;
+}
+
+.nm-sol {
+  margin: 5px 0 6px;
+  font-size: 11.5px;
+  color: #cbd5e1;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.nm-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.note-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.nt-left,
+.nt-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nt-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(12, 17, 24, 0.65);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.nt-btn.active {
+  border-color: rgba(45, 212, 191, 0.5);
+  color: #5eead4;
+  background: rgba(45, 212, 191, 0.14);
+}
+
+.note-preview-box {
+  flex: 1;
+  min-height: 180px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: rgba(12, 17, 24, 0.65);
+  border: 1px solid var(--border-subtle);
+  cursor: text;
+}
+
+.note-empty-cta {
+  padding: 20px 10px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nm-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.nm-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.nm-detail-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: rgba(8, 13, 20, 0.72);
+  border: 1px dashed var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nm-sub-lbl {
+  font-size: 10.5px;
+  color: #5eead4;
+  margin-bottom: 3px;
+}
+
+.split-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.split-editor-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.split-preview-pane {
+  height: 460px;
+  overflow-y: auto;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: rgba(12, 17, 24, 0.78);
+  border: 1px solid var(--border-subtle);
+}
+
+.attach-list {
+  max-height: 360px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.attach-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(12, 17, 24, 0.65);
+  border: 1px solid var(--border-subtle);
+  cursor: pointer;
+}
+
+.attach-row.selected {
+  border-color: #2dd4bf;
+  background: rgba(45, 212, 191, 0.1);
+}
+
+.recall-blind-box {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 6px 2px;
+}
+
+.rb-tip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: #5eead4;
+  font-weight: 500;
+}
+
+.rb-prompts {
+  margin: 0;
+  padding: 12px 14px 12px 30px;
+  border-radius: 10px;
+  background: rgba(12, 17, 24, 0.72);
+  border: 1px dashed rgba(45, 212, 191, 0.32);
+  color: #e2e8f0;
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.rb-cta-row {
+  display: flex;
+  justify-content: center;
+  padding-top: 6px;
+}
+
+.recall-note-scroll {
+  max-height: 430px;
+  overflow-y: auto;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(12, 17, 24, 0.72);
+  border: 1px solid var(--border-subtle);
 }
 
 @media (max-width: 1080px) {

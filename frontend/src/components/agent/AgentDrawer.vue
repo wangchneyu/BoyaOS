@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
-import { CloudSun, Copy, KeyRound, Maximize2, Minimize2, Plus, Send, Sparkles, Trash2 } from 'lucide-vue-next'
+import { CloudSun, Copy, KeyRound, Maximize2, Minimize2, Pin, Plus, Send, Sparkles, Trash2 } from 'lucide-vue-next'
+import MarkdownView from '@/components/common/MarkdownView.vue'
 import { useAgentStore } from '@/stores/agentStore'
 import { usePhaseStore } from '@/stores/phaseStore'
 import { api } from '@/api'
@@ -16,7 +17,38 @@ const showKeyConfig = ref(false)
 const keyDraft = ref(agentStore.localApiKey)
 const msgBoxRef = ref<HTMLElement | null>(null)
 const importingActionIds = ref<Set<number>>(new Set())
+const writingNodeIds = ref<Set<number>>(new Set())
 const briefing = ref<CompanionBriefing | null>(null)
+
+const focusedNodeId = computed<number | null>(() => {
+  const raw = agentStore.focusContext?.nodeId
+  return typeof raw === 'number' && raw > 0 ? raw : null
+})
+
+async function appendToFocusedGraphNode(msgId: number, content: string) {
+  const nodeId = focusedNodeId.value
+  if (!nodeId || writingNodeIds.value.has(msgId)) return
+  writingNodeIds.value.add(msgId)
+  try {
+    const graph = await api.getGraph()
+    const node = graph.nodes.find((n) => n.id === nodeId)
+    if (!node) {
+      message.error('未找到对应 408 节点')
+      return
+    }
+    const base = (node.noteMd || '').trim()
+    const nextNote = base
+      ? `${base}\n\n---\n### BoyaAgent 补充\n${content.trim()}`
+      : content.trim()
+    await api.updateGraphNode(nodeId, { noteMd: nextNote })
+    window.dispatchEvent(new CustomEvent('boya:graph-note-updated', { detail: { nodeId, noteMd: nextNote } }))
+    message.success(`已追加写入「${node.title}」节点笔记`)
+  } catch (e) {
+    message.error('写入节点失败：' + (e as Error).message)
+  } finally {
+    writingNodeIds.value.delete(msgId)
+  }
+}
 
 watch(
   () => agentStore.open,
@@ -206,7 +238,23 @@ async function confirmImportAction(msgId: number, action: { kind: 'VOCAB' | 'SEN
 
           <div v-for="m in agentStore.messages" :key="m.id" class="msg-item" :class="m.role">
             <div class="msg-bubble">
-              <pre class="msg-text">{{ m.content }}</pre>
+              <pre v-if="m.role === 'user'" class="msg-text">{{ m.content }}</pre>
+              <MarkdownView v-else :content="m.content" empty-text="思考中..." />
+              <div
+                v-if="m.role === 'assistant' && !agentStore.streaming && focusedNodeId && m.content.trim()"
+                class="node-writeback-bar"
+              >
+                <n-button
+                  size="tiny"
+                  quaternary
+                  type="primary"
+                  :loading="writingNodeIds.has(m.id)"
+                  @click="appendToFocusedGraphNode(m.id, m.content)"
+                >
+                  <template #icon><Pin :size="12" /></template>
+                  追加到当前 408 节点笔记
+                </n-button>
+              </div>
               <div v-if="m.actionPayload" class="action-confirm-box">
                 <span style="font-size: 12px; color: #5eead4">
                   已校验结构化卡片（{{ m.actionPayload.kind === 'VOCAB' ? '词汇/例句包' : '长难句' }} · {{ m.actionPayload.items?.length || 0 }} 条）
@@ -401,6 +449,14 @@ async function confirmImportAction(msgId: number, action: { kind: 'VOCAB' | 'SEN
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+}
+
+.node-writeback-bar {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(45, 212, 191, 0.22);
+  display: flex;
+  justify-content: flex-end;
 }
 
 .tool-hint {

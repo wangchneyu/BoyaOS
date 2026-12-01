@@ -1,6 +1,8 @@
 package com.kaoyan.boya.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.kaoyan.boya.common.BusinessException;
 import com.kaoyan.boya.common.StudyDayClock;
 import com.kaoyan.boya.domain.entity.AppSetting;
@@ -34,6 +36,7 @@ public class FsrsEngineService {
             0.2407, 2.9466,                  // w15, w16: Hard / Easy 乘子
             0.5034, 0.6567                   // w17, w18: 短期记忆微调
     };
+    private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final double DECAY = -0.5;
     private static final double FACTOR = 19.0 / 81.0;
 
@@ -54,6 +57,10 @@ public class FsrsEngineService {
     }
 
     public DueQueueResponse getDueQueue(String domain, boolean interleaved) {
+        return getDueQueue(domain, interleaved, 0, false);
+    }
+
+    public DueQueueResponse getDueQueue(String domain, boolean interleaved, int extraNew, boolean stubbornOnly) {
         String targetDomain = (domain == null || domain.isBlank()) ? "EN_VOCAB" : domain.trim().toUpperCase();
         var phaseView = phaseSettingService.getCurrentPhase();
         AppSetting settings = phaseView.settings();
@@ -79,13 +86,23 @@ public class FsrsEngineService {
                 .eq(FsrsCard::getSuspended, false)
                 .eq(FsrsCard::getState, "NEW")));
 
-        if (bufferMode) {
+        if (stubbornOnly) {
+            selected = cardMapper.selectList(new LambdaQueryWrapper<FsrsCard>()
+                    .eq(FsrsCard::getDomain, targetDomain)
+                    .eq(FsrsCard::getSuspended, false)
+                    .ge(FsrsCard::getLapses, 1)
+                    .orderByDesc(FsrsCard::getLapses)
+                    .orderByAsc(FsrsCard::getDueAt)
+                    .last("LIMIT 50"));
+        } else if (bufferMode) {
             int cap = settings.getBufferReviewCap() != null ? settings.getBufferReviewCap() : 25;
             selected.addAll(dueCards.stream().limit(cap).toList());
         } else {
             selected.addAll(dueCards);
-            int learnedNewToday = countNewLearnedToday();
-            int remainingQuota = Math.max(0, (settings.getDailyNewLimit() != null ? settings.getDailyNewLimit() : 15) - learnedNewToday);
+            int learnedNewToday = countNewLearnedToday(targetDomain);
+            int baseQuota = settings.getDailyNewLimit() != null ? settings.getDailyNewLimit() : 15;
+            int safeExtra = Math.max(0, Math.min(extraNew, 50));
+            int remainingQuota = Math.max(0, baseQuota - learnedNewToday) + safeExtra;
             if (remainingQuota > 0) {
                 List<FsrsCard> newCards = cardMapper.selectList(new LambdaQueryWrapper<FsrsCard>()
                         .eq(FsrsCard::getDomain, targetDomain)
@@ -109,7 +126,7 @@ public class FsrsEngineService {
 
         return new DueQueueResponse(
                 targetDomain, bufferMode, targetRetention,
-                dueTotal, newTotal, countReviewedToday(), cardViews
+                dueTotal, newTotal, countReviewedToday(targetDomain), cardViews
         );
     }
 
@@ -129,6 +146,16 @@ public class FsrsEngineService {
         OffsetDateTime now = OffsetDateTime.now();
 
         String stateBefore = card.getState();
+        CardSnapshot beforeSnapshot = new CardSnapshot(
+                card.getId(),
+                card.getDifficulty(),
+                card.getStability(),
+                card.getReps(),
+                card.getLapses(),
+                card.getState(),
+                card.getDueAt(),
+                card.getLastReviewAt()
+        );
         double elapsedDays = card.getLastReviewAt() == null ? 0.0
                 : Math.max(0.0, Duration.between(card.getLastReviewAt(), now).toMinutes() / 1440.0);
 
@@ -163,7 +190,64 @@ public class FsrsEngineService {
         logMapper.insert(log);
 
         RootFamily root = card.getRootFamilyId() != null ? rootMapper.selectById(card.getRootFamilyId()) : null;
-        return new ReviewResult(toCardView(card, root, targetRetention, now), calc.scheduledDays());
+        return new ReviewResult(toCardView(card, root, targetRetention, now), calc.scheduledDays(), log.getId(), beforeSnapshot);
+    }
+
+    @Transactional
+    public CardView undoReview(UndoReviewReq req) {
+        if (req == null || req.snapshot() == null || req.snapshot().cardId() == null) {
+            throw new BusinessException("缺少可撤回的评分快照");
+        }
+        CardSnapshot snap = req.snapshot();
+        FsrsCard card = cardMapper.selectById(snap.cardId());
+        if (card == null) {
+            throw new BusinessException(404, "未找到卡片");
+        }
+        card.setDifficulty(snap.difficulty());
+        card.setStability(snap.stability());
+        card.setReps(snap.reps());
+        card.setLapses(snap.lapses());
+        card.setState(snap.state());
+        card.setDueAt(snap.dueAt());
+        card.setLastReviewAt(snap.lastReviewAt());
+        cardMapper.updateById(card);
+
+        if (req.reviewLogId() != null) {
+            logMapper.deleteById(req.reviewLogId());
+        }
+
+        double targetRetention = phaseSettingService.getCurrentPhase().activePhase().getTargetRetention();
+        RootFamily root = card.getRootFamilyId() != null ? rootMapper.selectById(card.getRootFamilyId()) : null;
+        return toCardView(card, root, targetRetention, OffsetDateTime.now());
+    }
+
+    @Transactional
+    public CardView updateCardNote(Long cardId, UpdateCardNoteReq req) {
+        FsrsCard card = cardMapper.selectById(cardId);
+        if (card == null) {
+            throw new BusinessException(404, "未找到卡片");
+        }
+        ObjectNode back = card.getBackPayload() != null ? card.getBackPayload().deepCopy() : MAPPER.createObjectNode();
+        if (req.contextMeaning() != null) back.put("contextMeaning", req.contextMeaning().trim());
+        if (req.polysemyWarning() != null) back.put("polysemyWarning", req.polysemyWarning().trim());
+        if (req.rootBreakdown() != null) back.put("rootBreakdown", req.rootBreakdown().trim());
+        if (req.memoryHook() != null) back.put("memoryHook", req.memoryHook().trim());
+        if (req.collocations() != null) {
+            back.set("collocations", MAPPER.valueToTree(req.collocations()));
+        }
+        card.setBackPayload(back);
+        if (Boolean.TRUE.equals(req.bringForward())) {
+            card.setSuspended(false);
+            card.setDueAt(OffsetDateTime.now());
+            if (card.getPriority() == null || card.getPriority() < 12) {
+                card.setPriority((short) 12);
+            }
+        }
+        cardMapper.updateById(card);
+
+        double targetRetention = phaseSettingService.getCurrentPhase().activePhase().getTargetRetention();
+        RootFamily root = card.getRootFamilyId() != null ? rootMapper.selectById(card.getRootFamilyId()) : null;
+        return toCardView(card, root, targetRetention, OffsetDateTime.now());
     }
 
     @Transactional
@@ -179,12 +263,20 @@ public class FsrsEngineService {
     }
 
     public List<CardView> searchCards(String domain, String query, Boolean suspendedOnly) {
+        return searchCards(domain, query, suspendedOnly, false);
+    }
+
+    public List<CardView> searchCards(String domain, String query, Boolean suspendedOnly, Boolean stubbornOnly) {
         LambdaQueryWrapper<FsrsCard> qw = new LambdaQueryWrapper<>();
         if (domain != null && !domain.isBlank()) {
             qw.eq(FsrsCard::getDomain, domain.trim().toUpperCase());
         }
         if (Boolean.TRUE.equals(suspendedOnly)) {
             qw.eq(FsrsCard::getSuspended, true);
+        }
+        if (Boolean.TRUE.equals(stubbornOnly)) {
+            qw.ge(FsrsCard::getLapses, 1);
+            qw.orderByDesc(FsrsCard::getLapses);
         }
         qw.orderByDesc(FsrsCard::getPriority).orderByDesc(FsrsCard::getId);
         List<FsrsCard> cards = cardMapper.selectList(qw);
@@ -312,23 +404,37 @@ public class FsrsEngineService {
         return result;
     }
 
-    private int countNewLearnedToday() {
+    private int countNewLearnedToday(String domain) {
         LocalDate today = StudyDayClock.today();
         OffsetDateTime start = OffsetDateTime.ofInstant(StudyDayClock.startOfStudyDay(today), StudyDayClock.DEFAULT_ZONE);
         OffsetDateTime end = OffsetDateTime.ofInstant(StudyDayClock.endOfStudyDay(today), StudyDayClock.DEFAULT_ZONE);
-        return Math.toIntExact(logMapper.selectCount(new LambdaQueryWrapper<FsrsReviewLog>()
+        List<FsrsReviewLog> logs = logMapper.selectList(new LambdaQueryWrapper<FsrsReviewLog>()
                 .eq(FsrsReviewLog::getStateBefore, "NEW")
                 .ge(FsrsReviewLog::getReviewedAt, start)
-                .lt(FsrsReviewLog::getReviewedAt, end)));
+                .lt(FsrsReviewLog::getReviewedAt, end));
+        if (logs.isEmpty()) return 0;
+        Set<Long> cardIds = logs.stream().map(FsrsReviewLog::getCardId).collect(Collectors.toSet());
+        Set<Long> domainCardIds = cardMapper.selectByIds(cardIds).stream()
+                .filter(c -> domain.equalsIgnoreCase(c.getDomain()))
+                .map(FsrsCard::getId)
+                .collect(Collectors.toSet());
+        return (int) logs.stream().filter(l -> domainCardIds.contains(l.getCardId())).count();
     }
 
-    private int countReviewedToday() {
+    private int countReviewedToday(String domain) {
         LocalDate today = StudyDayClock.today();
         OffsetDateTime start = OffsetDateTime.ofInstant(StudyDayClock.startOfStudyDay(today), StudyDayClock.DEFAULT_ZONE);
         OffsetDateTime end = OffsetDateTime.ofInstant(StudyDayClock.endOfStudyDay(today), StudyDayClock.DEFAULT_ZONE);
-        return Math.toIntExact(logMapper.selectCount(new LambdaQueryWrapper<FsrsReviewLog>()
+        List<FsrsReviewLog> logs = logMapper.selectList(new LambdaQueryWrapper<FsrsReviewLog>()
                 .ge(FsrsReviewLog::getReviewedAt, start)
-                .lt(FsrsReviewLog::getReviewedAt, end)));
+                .lt(FsrsReviewLog::getReviewedAt, end));
+        if (logs.isEmpty()) return 0;
+        Set<Long> cardIds = logs.stream().map(FsrsReviewLog::getCardId).collect(Collectors.toSet());
+        Set<Long> domainCardIds = cardMapper.selectByIds(cardIds).stream()
+                .filter(c -> domain.equalsIgnoreCase(c.getDomain()))
+                .map(FsrsCard::getId)
+                .collect(Collectors.toSet());
+        return (int) logs.stream().filter(l -> domainCardIds.contains(l.getCardId())).count();
     }
 
     private Map<Long, RootFamily> loadRootMap(List<FsrsCard> cards) {
@@ -365,7 +471,16 @@ public class FsrsEngineService {
             int dueTotal, int newTotal, int reviewedToday, List<CardView> cards
     ) {}
 
-    public record ReviewResult(CardView card, double scheduledDays) {}
+    public record CardSnapshot(
+            Long cardId, Double difficulty, Double stability, Integer reps, Integer lapses,
+            String state, OffsetDateTime dueAt, OffsetDateTime lastReviewAt
+    ) {}
+    public record ReviewResult(CardView card, double scheduledDays, Long reviewLogId, CardSnapshot previousSnapshot) {}
+    public record UndoReviewReq(Long reviewLogId, CardSnapshot snapshot) {}
+    public record UpdateCardNoteReq(
+            String contextMeaning, String polysemyWarning, String rootBreakdown,
+            String memoryHook, List<String> collocations, Boolean bringForward
+    ) {}
     public record RootWordBrief(Long cardId, String word, String contextMeaning, String state, boolean suspended) {}
     public record RootFamilySummary(RootFamily root, List<RootWordBrief> words) {}
 }
