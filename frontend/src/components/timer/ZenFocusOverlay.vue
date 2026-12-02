@@ -57,6 +57,48 @@ const strokeDashoffset = computed(() => {
   return CIRCUMFERENCE * (1 - pct)
 })
 
+const examSegmentsMap: Record<string, { label: string; minutes: number }[]> = {
+  CS408: [
+    { label: '40 道客观选择题', minutes: 60 },
+    { label: '4 道综合应用大题', minutes: 105 },
+    { label: '核验错漏与收尾', minutes: 15 }
+  ],
+  MATH: [
+    { label: '选择 + 填空题', minutes: 70 },
+    { label: '解答大题攻坚', minutes: 95 },
+    { label: '验算易错点', minutes: 15 }
+  ],
+  ENGLISH: [
+    { label: '完形 + 新题型', minutes: 30 },
+    { label: '4 篇精细阅读', minutes: 70 },
+    { label: '英译汉翻译', minutes: 25 },
+    { label: '大小作文输出', minutes: 55 }
+  ]
+}
+
+const activeMockMilestone = computed(() => {
+  if (timerStore.mode !== 'FOCUS' || timerStore.durationMinutes < 170) return null
+  const elapsedMin = Math.max(0, Math.floor(timerStore.elapsedSeconds / 60))
+  const segs = examSegmentsMap[timerStore.subject] || [
+    { label: '前半程推进', minutes: 85 },
+    { label: '核心难点攻坚', minutes: 80 },
+    { label: '检查收尾', minutes: 15 }
+  ]
+  let acc = 0
+  for (let i = 0; i < segs.length; i++) {
+    acc += segs[i].minutes
+    if (elapsedMin < acc || i === segs.length - 1) {
+      return {
+        step: `${i + 1}/${segs.length}`,
+        label: segs[i].label,
+        elapsedMin,
+        sectionRemainMin: Math.max(0, acc - elapsedMin)
+      }
+    }
+  }
+  return null
+})
+
 watch(
   () => timerStore.isFinished,
   (done) => {
@@ -217,6 +259,11 @@ onUnmounted(() => {
               }}
             </div>
           </div>
+        </div>
+
+        <div v-if="activeMockMilestone" class="mock-milestone-pill boya-mono">
+          <span>模考第 {{ activeMockMilestone.step }} 段 · {{ activeMockMilestone.label }}</span>
+          <span style="color: #5eead4">本段余 {{ activeMockMilestone.sectionRemainMin }}m</span>
         </div>
 
         <!-- 底部柔和控制坞 -->
@@ -612,5 +659,17 @@ onUnmounted(() => {
   margin-top: 12px;
   display: flex;
   justify-content: flex-end;
+}
+
+.mock-milestone-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(45, 212, 191, 0.28);
+  color: #e2e8f0;
+  font-size: 12px;
 }
 </style>

@@ -201,6 +201,10 @@ export interface FsrsCardView {
     examples?: VocabExample[]
     sentence?: string
     source?: string
+    question?: string
+    nodeCode?: string
+    nodeTitle?: string
+    subject?: string
   }
   backPayload: {
     contextMeaning?: string
@@ -214,6 +218,8 @@ export interface FsrsCardView {
     logicSignals?: string[]
     clauses?: ClauseItem[]
     translation?: string
+    answer?: string
+    hint?: string
   }
   difficulty: number
   stability: number
@@ -576,4 +582,29 @@ export interface AiDraftCard {
   collocations: string[]
   exampleEn: string
   exampleCn: string
+}
+
+export interface FsrsForecastDay {
+  date: string
+  label: string
+  count: number
+}
+
+export interface RecommendedNode {
+  id: number
+  nodeCode: string
+  subject: string
+  title: string
+  masteryStatus: MasteryStatus
+  unlocksCount: number
+  reason: string
+}
+
+export interface CreateConceptCardReq {
+  nodeCode: string
+  nodeTitle: string
+  subject: string
+  question: string
+  answer: string
+  hint?: string
 }

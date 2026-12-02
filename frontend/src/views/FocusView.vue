@@ -48,6 +48,15 @@ const activePreset = computed(() => presets.find((p) => p.focus === presetMinute
 const previewClock = computed(() => `${String(presetMinutes.value).padStart(2, '0')}:00`)
 const deepCount = computed(() => todaySessions.value.filter((s) => s.qualityMode === 'DEEP_OUTPUT').length)
 
+const mockPacingMap: Record<string, string> = {
+  MATH: '选填 70m → 解答大题 95m → 核验收尾 15m',
+  CS408: '40道选择 60m → 4道大题 105m → 检查涂卡 15m',
+  ENGLISH: '完形+新题型 30m → 4篇阅读 70m → 翻译 25m → 大小作文 55m',
+  POLITICS: '选择题 40m → 分析题 125m → 检查 15m',
+  PREHEAT: '上半场 85m → 核心攻坚 80m → 检查收尾 15m'
+}
+const mockPacingSummary = computed(() => mockPacingMap[selectedSubject.value] || mockPacingMap.PREHEAT)
+
 async function loadSessions() {
   todaySessions.value = await api.listTodayFocus()
 }
@@ -159,6 +168,11 @@ onMounted(loadSessions)
           <b>{{ s.label }}</b>
           <span>{{ s.tag }}</span>
         </button>
+      </div>
+
+      <div v-if="presetMinutes === 180" class="mock-pacing-strip boya-mono">
+        <span class="mp-tag">180m 考场配速</span>
+        <span>{{ mockPacingSummary }}</span>
       </div>
 
       <!-- 极简底线意图输入 -->
@@ -560,5 +574,22 @@ onMounted(loadSessions)
   margin-left: auto;
   color: var(--text-secondary);
   font-size: 11px;
+}
+
+.mock-pacing-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(45, 212, 191, 0.08);
+  border: 1px solid rgba(45, 212, 191, 0.25);
+  color: #cbd5e1;
+  font-size: 12px;
+}
+
+.mp-tag {
+  color: #5eead4;
+  font-weight: 600;
 }
 </style>

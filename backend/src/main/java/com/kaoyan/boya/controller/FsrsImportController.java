@@ -28,6 +28,26 @@ public class FsrsImportController {
         return ApiResponse.ok(fsrsService.getDueQueue(domain, interleaved, extraNew, stubbornOnly));
     }
 
+    @GetMapping("/cards/by-tag")
+    public ApiResponse<List<FsrsEngineService.CardView>> byTag(
+            @RequestParam(defaultValue = "CS408_CONCEPT") String domain,
+            @RequestParam String tag) {
+        return ApiResponse.ok(fsrsService.listBySubjectTag(domain, tag));
+    }
+
+    @PostMapping("/cards/concept")
+    public ApiResponse<FsrsEngineService.CardView> createConceptCard(
+            @RequestBody FsrsEngineService.CreateConceptCardReq req) {
+        return ApiResponse.ok(fsrsService.createConceptCard(req));
+    }
+
+    @GetMapping("/cards/forecast")
+    public ApiResponse<List<FsrsEngineService.ForecastDay>> forecast(
+            @RequestParam(defaultValue = "EN_VOCAB") String domain,
+            @RequestParam(defaultValue = "7") int days) {
+        return ApiResponse.ok(fsrsService.getDueForecast(domain, days));
+    }
+
     @GetMapping("/cards/search")
     public ApiResponse<List<FsrsEngineService.CardView>> search(
             @RequestParam(required = false) String domain,

@@ -454,6 +454,98 @@ public class FsrsEngineService {
         );
     }
 
+    public List<CardView> listBySubjectTag(String domain, String tag) {
+        String targetDomain = (domain == null || domain.isBlank()) ? "CS408_CONCEPT" : domain.trim().toUpperCase();
+        String targetTag = tag == null ? "" : tag.trim();
+        if (targetTag.isBlank()) return List.of();
+        List<FsrsCard> cards = cardMapper.selectList(new LambdaQueryWrapper<FsrsCard>()
+                .eq(FsrsCard::getDomain, targetDomain)
+                .eq(FsrsCard::getSubjectTag, targetTag)
+                .eq(FsrsCard::getSuspended, false)
+                .orderByAsc(FsrsCard::getDueAt)
+                .orderByDesc(FsrsCard::getId));
+        var phaseView = phaseSettingService.getCurrentPhase();
+        double targetRetention = phaseView.activePhase().getTargetRetention();
+        Map<Long, RootFamily> rootMap = loadRootMap(cards);
+        OffsetDateTime now = OffsetDateTime.now();
+        return cards.stream()
+                .map(c -> toCardView(c, c.getRootFamilyId() != null ? rootMap.get(c.getRootFamilyId()) : null, targetRetention, now))
+                .toList();
+    }
+
+    @Transactional
+    public CardView createConceptCard(CreateConceptCardReq req) {
+        String question = req.question() == null ? "" : req.question().trim();
+        String answer = req.answer() == null ? "" : req.answer().trim();
+        if (question.isBlank() || answer.isBlank()) {
+            throw new BusinessException("抽背问题与参考答案不能为空");
+        }
+        String nodeCode = req.nodeCode() == null || req.nodeCode().isBlank() ? "CS408" : req.nodeCode().trim();
+        String nodeTitle = req.nodeTitle() == null ? "" : req.nodeTitle().trim();
+        String subject = req.subject() == null ? "CS408" : req.subject().trim().toUpperCase();
+        String hint = req.hint() == null ? "" : req.hint().trim();
+
+        OffsetDateTime now = OffsetDateTime.now();
+        ObjectNode front = MAPPER.createObjectNode();
+        front.put("question", question);
+        front.put("nodeCode", nodeCode);
+        front.put("nodeTitle", nodeTitle);
+        front.put("subject", subject);
+
+        ObjectNode back = MAPPER.createObjectNode();
+        back.put("answer", answer);
+        if (!hint.isBlank()) {
+            back.put("hint", hint);
+        }
+
+        FsrsCard card = new FsrsCard();
+        card.setDomain("CS408_CONCEPT");
+        card.setSubjectTag(nodeCode);
+        card.setPriority((short) 10);
+        card.setSuspended(false);
+        card.setDifficulty(5.0);
+        card.setStability(0.0);
+        card.setReps(0);
+        card.setLapses(0);
+        card.setState("NEW");
+        card.setDueAt(now);
+        card.setCreatedAt(now);
+        card.setFrontPayload(front);
+        card.setBackPayload(back);
+        cardMapper.insert(card);
+
+        var phaseView = phaseSettingService.getCurrentPhase();
+        return toCardView(card, null, phaseView.activePhase().getTargetRetention(), now);
+    }
+
+    public List<ForecastDay> getDueForecast(String domain, int days) {
+        String targetDomain = (domain == null || domain.isBlank()) ? "EN_VOCAB" : domain.trim().toUpperCase();
+        int horizon = Math.max(1, Math.min(14, days));
+        List<FsrsCard> activeCards = cardMapper.selectList(new LambdaQueryWrapper<FsrsCard>()
+                .eq(FsrsCard::getDomain, targetDomain)
+                .eq(FsrsCard::getSuspended, false)
+                .ne(FsrsCard::getState, "NEW")
+                .isNotNull(FsrsCard::getDueAt));
+
+        LocalDate today = StudyDayClock.today();
+        List<ForecastDay> out = new ArrayList<>(horizon);
+        for (int i = 0; i < horizon; i++) {
+            LocalDate d = today.plusDays(i);
+            OffsetDateTime start = OffsetDateTime.ofInstant(StudyDayClock.startOfStudyDay(d), StudyDayClock.DEFAULT_ZONE);
+            OffsetDateTime end = OffsetDateTime.ofInstant(StudyDayClock.endOfStudyDay(d), StudyDayClock.DEFAULT_ZONE);
+            final int dayIdx = i;
+            int cnt = (int) activeCards.stream().filter(c -> {
+                OffsetDateTime due = c.getDueAt();
+                if (due == null) return false;
+                if (dayIdx == 0) return due.isBefore(end);
+                return !due.isBefore(start) && due.isBefore(end);
+            }).count();
+            String label = i == 0 ? "今天" : (i == 1 ? "明天" : d.getMonthValue() + "/" + d.getDayOfMonth());
+            out.add(new ForecastDay(d.toString(), label, cnt));
+        }
+        return out;
+    }
+
     public record FsrsCalculation(double nextD, double nextS, String nextState, double scheduledDays) {}
     public record ReviewReq(int rating, Boolean interleaved) {}
 
@@ -483,4 +575,6 @@ public class FsrsEngineService {
     ) {}
     public record RootWordBrief(Long cardId, String word, String contextMeaning, String state, boolean suspended) {}
     public record RootFamilySummary(RootFamily root, List<RootWordBrief> words) {}
+    public record CreateConceptCardReq(String nodeCode, String nodeTitle, String subject, String question, String answer, String hint) {}
+    public record ForecastDay(String date, String label, int count) {}
 }

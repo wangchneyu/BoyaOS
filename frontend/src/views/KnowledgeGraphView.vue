@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import ForceGraph, { type LinkObject, type NodeObject } from 'force-graph'
 import { useMessage } from 'naive-ui'
 import {
@@ -8,6 +9,7 @@ import {
   Edit3,
   Eye,
   FileText,
+  Layers,
   Link2,
   Maximize2,
   Network,
@@ -25,10 +27,12 @@ import { useAgentStore } from '@/stores/agentStore'
 import { useHotkeys } from '@/composables/useHotkeys'
 import type {
   Cs408Subject,
+  FsrsCardView,
   GraphView,
   KnowledgeEdge,
   KnowledgeNode,
-  MasteryStatus
+  MasteryStatus,
+  RecommendedNode
 } from '@/types'
 
 interface FGNode extends NodeObject {
@@ -53,8 +57,18 @@ interface FGLink extends LinkObject {
 
 const message = useMessage()
 const agentStore = useAgentStore()
+const route = useRoute()
 
 const graphData = ref<GraphView | null>(null)
+const recommendations = ref<RecommendedNode[]>([])
+const nodeCards = ref<FsrsCardView[]>([])
+const due408Queue = ref<FsrsCardView[]>([])
+const show408QuizModal = ref(false)
+const quizIdx = ref(0)
+const quizFlipped = ref(false)
+const conceptForm = ref({ question: '', answer: '', hint: '' })
+const creatingConcept = ref(false)
+const extractingFromNote = ref(false)
 const subjectFilter = ref<'ALL' | Cs408Subject>('ALL')
 const searchQuery = ref('')
 const selectedNodeId = ref<number | null>(null)
@@ -71,8 +85,8 @@ let neighborMap = new Map<number, Set<number>>()
 const showNodeModal = ref(false)
 const showEdgeModal = ref(false)
 
-// V2.5: 节点详情双 Tab（考情与笔记 / 考点与双链）
-const inspectorTab = ref<'NOTES' | 'LINKS'>('NOTES')
+// V2.5: 节点详情三 Tab（考情与笔记 / 考点与双链 / 抽背卡）
+const inspectorTab = ref<'NOTES' | 'LINKS' | 'FSRS'>('NOTES')
 const nodeNoteDraft = ref('')
 const noteEditing = ref(false)
 const showSplitNoteModal = ref(false)
@@ -479,10 +493,29 @@ function reheatPhysics() {
   fg?.d3ReheatSimulation()
 }
 
+async function load408Meta() {
+  const [recs, dueQ] = await Promise.all([
+    api.getGraphRecommendations(2).catch(() => []),
+    api.getDueQueue('CS408_CONCEPT', false, 0, false).catch(() => null)
+  ])
+  recommendations.value = recs
+  due408Queue.value = dueQ?.cards || []
+}
+
+async function loadSelectedNodeCards() {
+  if (!selectedNode.value) {
+    nodeCards.value = []
+    return
+  }
+  nodeCards.value = await api.listCardsByTag('CS408_CONCEPT', selectedNode.value.nodeCode).catch(() => [])
+}
+
 async function loadGraph() {
   graphData.value = await api.getGraph()
+  const qNode = Number(route.query.node)
   if (selectedNodeId.value === null && graphData.value.nodes.length > 0) {
-    const hub = graphData.value.nodes.find((n) => n.nodeCode === 'OS_VM') || graphData.value.nodes[0]
+    const fromQuery = qNode ? graphData.value.nodes.find((n) => n.id === qNode) : undefined
+    const hub = fromQuery || graphData.value.nodes.find((n) => n.nodeCode === 'OS_VM') || graphData.value.nodes[0]
     selectedNodeId.value = hub.id
   }
   await nextTick()
@@ -491,6 +524,10 @@ async function loadGraph() {
   } else {
     rebuildGraphData()
   }
+  if (qNode) {
+    setTimeout(() => focusNodeById(qNode), 350)
+  }
+  void load408Meta()
 }
 
 async function confirmStatusDirect(status: MasteryStatus) {
@@ -588,17 +625,133 @@ const nodeNoteDirty = computed(() => {
   return (selectedNode.value.noteMd || '') !== nodeNoteDraft.value
 })
 
+const active408QuizCard = computed(() =>
+  due408Queue.value.length > 0 && quizIdx.value < due408Queue.value.length ? due408Queue.value[quizIdx.value] : null
+)
+
+async function submitConceptCard() {
+  if (!selectedNode.value) return
+  if (!conceptForm.value.question.trim() || !conceptForm.value.answer.trim()) {
+    message.warning('请填写抽背问题与参考答案')
+    return
+  }
+  creatingConcept.value = true
+  try {
+    await api.createConceptCard({
+      nodeCode: selectedNode.value.nodeCode,
+      nodeTitle: selectedNode.value.title,
+      subject: selectedNode.value.subject,
+      question: conceptForm.value.question.trim(),
+      answer: conceptForm.value.answer.trim(),
+      hint: conceptForm.value.hint.trim()
+    })
+    conceptForm.value = { question: '', answer: '', hint: '' }
+    await Promise.all([loadSelectedNodeCards(), load408Meta()])
+    message.success('已加入 408 FSRS 记忆队列')
+  } finally {
+    creatingConcept.value = false
+  }
+}
+
+async function extractCardsFromNote() {
+  if (!selectedNode.value) return
+  const node = selectedNode.value
+  const raw = (nodeNoteDraft.value || node.noteMd || '').trim()
+  if (!raw) {
+    message.warning('当前节点暂无笔记，请先编写笔记或让 AI 整理')
+    return
+  }
+  extractingFromNote.value = true
+  try {
+    const sections = raw
+      .split(/\n(?=###?\s+)/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 18)
+    const pairs: { q: string; a: string }[] = []
+    for (const sec of sections) {
+      if (pairs.length >= 2) break
+      const lines = sec.split('\n')
+      const heading = lines[0].replace(/^#+\s*/, '').replace(/\*\*/g, '').trim()
+      const body = lines.slice(1).join('\n').trim()
+      if (heading && body) {
+        pairs.push({
+          q: `【${node.title}】${heading}（请默写核心结论 / 公式 / 坑点）`,
+          a: body.slice(0, 420)
+        })
+      }
+    }
+    if (pairs.length === 0) {
+      pairs.push({
+        q: `【${node.title}】核心机理、必背公式与高频审题坑点是什么？`,
+        a: raw.slice(0, 450)
+      })
+    }
+    const existingQs = new Set(nodeCards.value.map((c) => (c.frontPayload.question || '').trim()))
+    let created = 0
+    for (const p of pairs) {
+      if (existingQs.has(p.q)) continue
+      await api.createConceptCard({
+        nodeCode: node.nodeCode,
+        nodeTitle: node.title,
+        subject: node.subject,
+        question: p.q,
+        answer: p.a,
+        hint: (node.summaryTags || []).slice(0, 4).join(' · ')
+      })
+      created++
+    }
+    await Promise.all([loadSelectedNodeCards(), load408Meta()])
+    inspectorTab.value = 'FSRS'
+    message.success(created > 0 ? `已从考情笔记抽出 ${created} 张 FSRS 抽背卡` : '该节点抽背卡已存在，无需重复生成')
+  } finally {
+    extractingFromNote.value = false
+  }
+}
+
+function open408Quiz() {
+  quizIdx.value = 0
+  quizFlipped.value = false
+  show408QuizModal.value = true
+}
+
+async function rate408Card(rating: number) {
+  if (!active408QuizCard.value) return
+  if (!quizFlipped.value) {
+    quizFlipped.value = true
+    return
+  }
+  await api.reviewCard(active408QuizCard.value.id, rating, false)
+  quizIdx.value++
+  quizFlipped.value = false
+  await Promise.all([load408Meta(), loadSelectedNodeCards()])
+}
+
 watch(
   selectedNode,
   (node) => {
     nodeNoteDraft.value = node?.noteMd || ''
     noteEditing.value = !(node?.noteMd && node.noteMd.trim())
     addingTag.value = false
+    void loadSelectedNodeCards()
   },
   { immediate: true }
 )
 
 useHotkeys((e) => {
+  if (show408QuizModal.value) {
+    if (e.key === 'Escape') {
+      show408QuizModal.value = false
+      return
+    }
+    if (!active408QuizCard.value) return
+    if (e.code === 'Space') {
+      e.preventDefault()
+      quizFlipped.value = !quizFlipped.value
+    } else if (['1', '2', '3', '4'].includes(e.key)) {
+      void rate408Card(Number(e.key))
+    }
+    return
+  }
   if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
     if ((inspectorTab.value === 'NOTES' || showSplitNoteModal.value) && selectedNode.value) {
       e.preventDefault()
@@ -742,6 +895,15 @@ onUnmounted(() => {
         >
           <template #prefix><Search :size="13" style="opacity: 0.65" /></template>
         </n-input>
+        <n-button
+          size="small"
+          :type="due408Queue.length > 0 ? 'primary' : 'default'"
+          :secondary="due408Queue.length > 0"
+          @click="open408Quiz"
+        >
+          <template #icon><Layers :size="14" /></template>
+          408 抽背 ({{ due408Queue.length }})
+        </n-button>
         <n-button size="small" secondary @click="showNodeModal = true">
           <template #icon><Plus :size="14" /></template>
           新增节点
@@ -757,6 +919,24 @@ onUnmounted(() => {
     <div class="graph-workspace">
       <section class="boya-card canvas-card">
         <div ref="canvasHostRef" class="force-canvas-host" />
+
+        <!-- 左上角 Math Academy 下一跳推荐浮条 -->
+        <div v-if="recommendations.length" class="canvas-rec-bar">
+          <span class="rec-kicker">推荐下一跳</span>
+          <button
+            v-for="rec in recommendations"
+            :key="rec.id"
+            type="button"
+            class="rec-chip"
+            :title="rec.reason"
+            @click="focusNodeById(rec.id)"
+          >
+            <span class="boya-mono" :style="{ color: subjectMeta[rec.subject as Cs408Subject]?.color }">
+              {{ rec.subject }}
+            </span>
+            <span>{{ rec.title }}</span>
+          </button>
+        </div>
 
         <!-- 画布右上角极简控制浮钮 -->
         <div class="canvas-float-controls">
@@ -807,14 +987,18 @@ onUnmounted(() => {
           </button>
         </div>
 
-        <!-- 极简双 Tab：考情与笔记（默认展示）/ 考点与双链 -->
+        <!-- 极简三 Tab：考情与笔记（默认展示）/ 考点与双链 / 抽背卡 -->
         <div class="ins-tabs">
           <button class="ins-tab" :class="{ active: inspectorTab === 'NOTES' }" @click="inspectorTab = 'NOTES'">
             <FileText :size="12" />
-            <span>考情与笔记{{ nodeNoteDirty ? '*' : '' }}</span>
+            <span>笔记{{ nodeNoteDirty ? '*' : '' }}</span>
           </button>
           <button class="ins-tab" :class="{ active: inspectorTab === 'LINKS' }" @click="inspectorTab = 'LINKS'">
-            考点与双链 ({{ relatedEdges.length }})
+            双链 ({{ relatedEdges.length }})
+          </button>
+          <button class="ins-tab" :class="{ active: inspectorTab === 'FSRS' }" @click="inspectorTab = 'FSRS'">
+            <Layers :size="12" />
+            <span>抽背卡 ({{ nodeCards.length }})</span>
           </button>
         </div>
 
@@ -945,6 +1129,48 @@ onUnmounted(() => {
                 <template #icon><Save :size="13" /></template>
                 保存笔记
               </n-button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: 本节点 FSRS 考点抽背卡 -->
+        <div v-show="inspectorTab === 'FSRS'" class="tab-scroll fsrs-tab">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px">
+            <span class="ins-label" style="margin-bottom: 0">节点记忆卡片</span>
+            <n-button size="tiny" type="primary" secondary :loading="extractingFromNote" @click="extractCardsFromNote">
+              <template #icon><Sparkles :size="12" /></template>
+              从笔记抽 2 张卡
+            </n-button>
+          </div>
+
+          <div class="cc-form">
+            <n-input v-model:value="conceptForm.question" size="small" placeholder="抽背问题（如：TLB 命中 vs 快表缺失的 EAT 计算？）" />
+            <n-input
+              v-model:value="conceptForm.answer"
+              type="textarea"
+              size="small"
+              :autosize="{ minRows: 2, maxRows: 4 }"
+              placeholder="参考答案 / 公式推导（支持精简要点）"
+            />
+            <div style="display: flex; gap: 6px; align-items: center">
+              <n-input v-model:value="conceptForm.hint" size="small" placeholder="口诀/提示（可选）" style="flex: 1" />
+              <n-button size="small" type="primary" :loading="creatingConcept" @click="submitConceptCard">
+                加入 FSRS
+              </n-button>
+            </div>
+          </div>
+
+          <div v-if="nodeCards.length === 0" class="empty-links">
+            本节点尚无 FSRS 抽背卡，点击上方按钮即可从考情笔记一键抽卡。
+          </div>
+          <div v-else class="cc-list">
+            <div v-for="c in nodeCards" :key="c.id" class="cc-item">
+              <div class="cc-q">{{ c.frontPayload.question }}</div>
+              <div class="cc-meta boya-mono">
+                <n-tag size="tiny" :bordered="false" type="info">{{ c.state }}</n-tag>
+                <span>S: {{ (c.stability ?? 0).toFixed(1) }}d</span>
+                <span>Reps: {{ c.reps }}</span>
+              </div>
             </div>
           </div>
         </div>
@@ -1116,6 +1342,63 @@ onUnmounted(() => {
           <n-button type="primary" @click="submitNewEdge">建立连线</n-button>
         </div>
       </template>
+    </n-modal>
+
+    <!-- 408 概念 FSRS 抽背弹窗 -->
+    <n-modal
+      v-model:show="show408QuizModal"
+      preset="card"
+      :title="`408 考点 FSRS 抽背（${due408Queue.length ? `${Math.min(quizIdx + 1, due408Queue.length)} / ${due408Queue.length}` : '0 / 0'}）`"
+      style="width: 680px; max-width: 94vw"
+    >
+      <div v-if="!active408QuizCard" class="quiz-empty">
+        <BrainCircuit :size="32" color="#2dd4bf" />
+        <div style="font-size: 15px; font-weight: 600; color: #f8fafc">今日 408 到期抽背已全部清零！</div>
+        <div style="font-size: 12.5px; color: var(--text-secondary)">
+          在右侧任意 408 节点的「抽背卡」Tab 中，点击「从笔记抽 2 张卡」即可随时把难点转化为 FSRS 记忆卡。
+        </div>
+      </div>
+
+      <div v-else class="quiz-box">
+        <div class="quiz-head">
+          <n-tag size="tiny" type="info" :bordered="false">
+            {{ active408QuizCard.frontPayload.nodeTitle || active408QuizCard.subjectTag }}
+          </n-tag>
+          <span class="boya-mono" style="font-size: 11px; color: var(--text-secondary)">
+            {{ active408QuizCard.state }} · S {{ (active408QuizCard.stability ?? 0).toFixed(1) }}d
+          </span>
+        </div>
+
+        <div class="quiz-question">{{ active408QuizCard.frontPayload.question }}</div>
+
+        <div v-if="active408QuizCard.backPayload.hint && !quizFlipped" class="quiz-hint">
+          提示：{{ active408QuizCard.backPayload.hint }}
+        </div>
+
+        <div v-if="!quizFlipped" class="quiz-flip-row">
+          <n-button type="primary" size="large" @click="quizFlipped = true">
+            闭卷想好后再翻面 · Space
+          </n-button>
+        </div>
+
+        <div v-else class="quiz-answer-box">
+          <MarkdownView :content="active408QuizCard.backPayload.answer || ''" />
+          <div class="quiz-rate-row">
+            <n-button size="small" type="error" secondary @click="rate408Card(1)">
+              1 重来 ({{ active408QuizCard.intervalPreviews[1] }})
+            </n-button>
+            <n-button size="small" type="warning" secondary @click="rate408Card(2)">
+              2 困难 ({{ active408QuizCard.intervalPreviews[2] }})
+            </n-button>
+            <n-button size="small" type="primary" @click="rate408Card(3)">
+              3 掌握 ({{ active408QuizCard.intervalPreviews[3] }})
+            </n-button>
+            <n-button size="small" type="success" secondary @click="rate408Card(4)">
+              4 秒答 ({{ active408QuizCard.intervalPreviews[4] }})
+            </n-button>
+          </div>
+        </div>
+      </div>
     </n-modal>
   </div>
 </template>
@@ -1737,5 +2020,150 @@ onUnmounted(() => {
   .force-canvas-host {
     min-height: 460px;
   }
+}
+
+.canvas-rec-bar {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  z-index: 5;
+}
+
+.rec-kicker {
+  font-size: 11px;
+  font-weight: 600;
+  color: #5eead4;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(10, 15, 25, 0.78);
+  border: 1px solid rgba(45, 212, 191, 0.25);
+  backdrop-filter: blur(8px);
+}
+
+.rec-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(10, 15, 25, 0.78);
+  color: #e2e8f0;
+  font-size: 11.5px;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: all 0.15s ease;
+}
+
+.rec-chip:hover {
+  border-color: #2dd4bf;
+  background: rgba(45, 212, 191, 0.14);
+}
+
+.fsrs-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cc-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border-radius: 9px;
+  background: rgba(12, 17, 24, 0.56);
+  border: 1px solid var(--border-subtle);
+}
+
+.cc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.cc-item {
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.cc-q {
+  font-size: 12.5px;
+  color: #f1f5f9;
+  line-height: 1.45;
+}
+
+.cc-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.quiz-empty {
+  text-align: center;
+  padding: 28px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.quiz-box {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.quiz-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.quiz-question {
+  font-size: 17px;
+  font-weight: 600;
+  color: #f8fafc;
+  line-height: 1.55;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: rgba(12, 17, 24, 0.72);
+  border-left: 3px solid #2dd4bf;
+}
+
+.quiz-hint {
+  font-size: 12.5px;
+  color: #fde68a;
+}
+
+.quiz-flip-row {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0;
+}
+
+.quiz-answer-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(12, 17, 24, 0.6);
+  border: 1px solid var(--border-subtle);
+}
+
+.quiz-rate-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 </style>

@@ -6,6 +6,8 @@ import com.kaoyan.boya.domain.entity.KnowledgeNode;
 import com.kaoyan.boya.service.KnowledgeGraphService;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+
 @RestController
 @RequestMapping("/api/graph")
 public class KnowledgeGraphController {
@@ -18,6 +20,12 @@ public class KnowledgeGraphController {
     @GetMapping
     public ApiResponse<KnowledgeGraphService.GraphView> getGraph() {
         return ApiResponse.ok(graphService.getFullGraph());
+    }
+
+    @GetMapping("/recommend")
+    public ApiResponse<List<KnowledgeGraphService.RecommendedNode>> recommend(
+            @RequestParam(defaultValue = "3") int limit) {
+        return ApiResponse.ok(graphService.getRecommendedNextNodes(limit));
     }
 
     @PutMapping("/nodes/{id}")

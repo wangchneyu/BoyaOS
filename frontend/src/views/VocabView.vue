@@ -31,6 +31,7 @@ import type {
   DictStats,
   DueQueueResponse,
   FsrsCardView,
+  FsrsForecastDay,
   RootFamilySummary
 } from '@/types'
 
@@ -282,6 +283,13 @@ const queueProgressPct = computed(() => {
   return Math.round((done / queueTotalCount.value) * 100)
 })
 
+const forecastDays = ref<FsrsForecastDay[]>([])
+const forecastMax = computed(() => Math.max(10, ...forecastDays.value.map((d) => d.count)))
+
+async function loadForecast() {
+  forecastDays.value = await api.getFsrsForecast('EN_VOCAB', 7).catch(() => [])
+}
+
 function selectQueueCard(idx: number) {
   if (!queue.value || idx < 0 || idx >= queue.value.cards.length) return
   currentIndex.value = idx
@@ -474,6 +482,7 @@ async function rate(rating: number) {
   flipped.value = false
   cardsSinceReplay.value++
   syncAgentFocus()
+  void loadForecast()
 
   if (cardsSinceReplay.value >= 10) {
     cardsSinceReplay.value = 0
@@ -497,6 +506,7 @@ async function undoLastReview() {
     currentIndex.value = entry.index
     flipped.value = false
     syncAgentFocus()
+    void loadForecast()
     message.info(`已撤回「${restored.frontPayload.word}」刚才的评分`)
   } catch (e) {
     message.error('撤回失败：' + (e as Error).message)
@@ -665,7 +675,7 @@ useHotkeys((e) => {
 })
 
 onMounted(async () => {
-  await Promise.all([loadQueue(), loadDictStats(), englishTimer.startTracking()])
+  await Promise.all([loadQueue(), loadDictStats(), loadForecast(), englishTimer.startTracking()])
 })
 
 onUnmounted(() => {
@@ -932,8 +942,36 @@ onUnmounted(() => {
             color="#2dd4bf"
             rail-color="rgba(148, 163, 184, 0.14)"
             :height="5"
-            style="margin: 8px 0 10px"
+            style="margin: 8px 0 8px"
           />
+
+          <div v-if="forecastDays.length" class="forecast-strip" title="未来 7 天 FSRS 到期负荷预测">
+            <div class="fc-head">
+              <span>未来 7 日负荷</span>
+              <span class="boya-mono" style="color: #94a3b8">
+                明日 {{ forecastDays[1]?.count ?? 0 }} · 峰值 {{ Math.max(...forecastDays.map((d) => d.count)) }}
+              </span>
+            </div>
+            <div class="fc-bars">
+              <div
+                v-for="d in forecastDays"
+                :key="d.date"
+                class="fc-col"
+                :title="`${d.date}（${d.label}）：预计到期 ${d.count} 张`"
+              >
+                <span class="fc-cnt boya-mono">{{ d.count }}</span>
+                <div class="fc-track">
+                  <div
+                    class="fc-bar"
+                    :class="{ warn: d.count >= 60 && d.count < 100, hot: d.count >= 100 }"
+                    :style="{ height: `${Math.max(8, Math.round((d.count / forecastMax) * 100))}%` }"
+                  />
+                </div>
+                <span class="fc-lbl boya-mono">{{ d.label }}</span>
+              </div>
+            </div>
+          </div>
+
           <div v-if="!queue?.cards.length" class="aside-empty">队列已清零</div>
           <div v-else class="qr-list">
             <button
@@ -2022,5 +2060,72 @@ onUnmounted(() => {
   color: #5eead4;
   font-size: 11.5px;
   cursor: pointer;
+}
+
+.forecast-strip {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(10, 15, 25, 0.56);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.fc-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: #cbd5e1;
+  margin-bottom: 6px;
+}
+
+.fc-bars {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  align-items: end;
+}
+
+.fc-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.fc-cnt {
+  font-size: 9.5px;
+  color: var(--text-secondary);
+  line-height: 1;
+}
+
+.fc-track {
+  width: 100%;
+  height: 28px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.fc-bar {
+  width: 65%;
+  min-height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(180deg, #2dd4bf, rgba(45, 212, 191, 0.35));
+  transition: height 0.25s ease;
+}
+
+.fc-bar.warn {
+  background: linear-gradient(180deg, #fbbf24, rgba(245, 158, 11, 0.35));
+}
+
+.fc-bar.hot {
+  background: linear-gradient(180deg, #fb7185, rgba(244, 63, 94, 0.35));
+}
+
+.fc-lbl {
+  font-size: 9.5px;
+  color: #64748b;
+  white-space: nowrap;
 }
 </style>

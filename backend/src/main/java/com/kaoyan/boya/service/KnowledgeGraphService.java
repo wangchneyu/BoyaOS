@@ -98,7 +98,94 @@ public class KnowledgeGraphService {
         if (req.noteMd() != null) node.setNoteMd(req.noteMd());
         node.setUpdatedAt(OffsetDateTime.now());
         nodeMapper.updateById(node);
+
+        // Math Academy 隐式复习：当综合节点达成已掌握时，隐式激活尚为未开始的先修父节点
+        if ("COMPLETED".equals(node.getMasteryStatus())) {
+            List<KnowledgeEdge> prereqEdges = edgeMapper.selectList(new LambdaQueryWrapper<KnowledgeEdge>()
+                    .eq(KnowledgeEdge::getTargetNodeId, id)
+                    .eq(KnowledgeEdge::getRelationType, "PREREQUISITE"));
+            for (KnowledgeEdge edge : prereqEdges) {
+                KnowledgeNode parent = nodeMapper.selectById(edge.getSourceNodeId());
+                if (parent != null && "NOT_STARTED".equals(parent.getMasteryStatus())) {
+                    parent.setMasteryStatus("LEARNING");
+                    parent.setUpdatedAt(OffsetDateTime.now());
+                    nodeMapper.updateById(parent);
+                }
+            }
+        }
         return node;
+    }
+
+    public List<RecommendedNode> getRecommendedNextNodes(int limit) {
+        int safeLimit = Math.max(1, Math.min(8, limit));
+        List<KnowledgeNode> nodes = nodeMapper.selectList(new LambdaQueryWrapper<KnowledgeNode>()
+                .orderByAsc(KnowledgeNode::getId));
+        List<KnowledgeEdge> edges = edgeMapper.selectList(new LambdaQueryWrapper<KnowledgeEdge>());
+
+        Map<Long, KnowledgeNode> nodeMap = new HashMap<>();
+        for (KnowledgeNode n : nodes) nodeMap.put(n.getId(), n);
+
+        Map<Long, List<Long>> prereqsByTarget = new HashMap<>();
+        Map<Long, Integer> outgoingCount = new HashMap<>();
+        for (KnowledgeEdge e : edges) {
+            outgoingCount.merge(e.getSourceNodeId(), 1, Integer::sum);
+            if ("PREREQUISITE".equals(e.getRelationType())) {
+                prereqsByTarget.computeIfAbsent(e.getTargetNodeId(), k -> new ArrayList<>()).add(e.getSourceNodeId());
+            }
+        }
+
+        record ScoredCandidate(KnowledgeNode node, boolean unlocked, int unmetPrereqs, int unlocks, boolean learning) {}
+        List<ScoredCandidate> candidates = new ArrayList<>();
+        for (KnowledgeNode n : nodes) {
+            if ("COMPLETED".equals(n.getMasteryStatus())) continue;
+            List<Long> prereqs = prereqsByTarget.getOrDefault(n.getId(), List.of());
+            int unmet = 0;
+            for (Long pid : prereqs) {
+                KnowledgeNode p = nodeMap.get(pid);
+                if (p != null && !"COMPLETED".equals(p.getMasteryStatus())) unmet++;
+            }
+            candidates.add(new ScoredCandidate(
+                    n,
+                    unmet == 0,
+                    unmet,
+                    outgoingCount.getOrDefault(n.getId(), 0),
+                    "LEARNING".equals(n.getMasteryStatus())
+            ));
+        }
+
+        candidates.sort(Comparator
+                .comparing(ScoredCandidate::unlocked).reversed()
+                .thenComparing(ScoredCandidate::learning).reversed()
+                .thenComparingInt(ScoredCandidate::unmetPrereqs)
+                .thenComparing(Comparator.comparingInt(ScoredCandidate::unlocks).reversed())
+                .thenComparing(c -> c.node().getId()));
+
+        return candidates.stream()
+                .limit(safeLimit)
+                .map(c -> {
+                    String reason;
+                    if (c.learning()) {
+                        reason = c.unlocks() > 0
+                                ? "正在学习中 · 掌握后解锁 " + c.unlocks() + " 项"
+                                : "正在学习中 · 建议优先闭环";
+                    } else if (c.unlocked() && prereqsByTarget.containsKey(c.node().getId())) {
+                        reason = "前置已通关 · 顺势推进";
+                    } else if (c.unlocks() > 0) {
+                        reason = "核心枢纽 · 关联 " + c.unlocks() + " 个考点";
+                    } else {
+                        reason = "零前置障碍 · 随时切入";
+                    }
+                    return new RecommendedNode(
+                            c.node().getId(),
+                            c.node().getNodeCode(),
+                            c.node().getSubject(),
+                            c.node().getTitle(),
+                            c.node().getMasteryStatus(),
+                            c.unlocks(),
+                            reason
+                    );
+                })
+                .toList();
     }
 
     @Transactional
@@ -177,4 +264,5 @@ public class KnowledgeGraphService {
     public record UpdateNodeReq(String masteryStatus, String title, List<String> summaryTags, Double posX, Double posY, String noteMd) {}
     public record CreateNodeReq(String subject, String title, List<String> summaryTags, Double posX, Double posY) {}
     public record CreateEdgeReq(Long sourceNodeId, Long targetNodeId, String relationType, String description) {}
+    public record RecommendedNode(Long id, String nodeCode, String subject, String title, String masteryStatus, int unlocksCount, String reason) {}
 }

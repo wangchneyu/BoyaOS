@@ -9,6 +9,7 @@ import type {
   BookImportResult,
   CardSnapshot,
   CompanionBriefing,
+  CreateConceptCardReq,
   CurrentPhaseView,
   DailyHabitLog,
   DictSearchResult,
@@ -16,6 +17,7 @@ import type {
   DueQueueResponse,
   FocusSessionLog,
   FsrsCardView,
+  FsrsForecastDay,
   GraphView,
   HeatmapResponse,
   HuaweiImportResult,
@@ -27,6 +29,7 @@ import type {
   MistakeRecordView,
   MistakeStats,
   MistakeSubject,
+  RecommendedNode,
   ReviewCardResponse,
   RootFamilySummary,
   StudyContextSnapshot,
@@ -77,7 +80,7 @@ export const api = {
 
   // FSRS & Import
   getDueQueue: (
-    domain: 'EN_VOCAB' | 'EN_SENTENCE',
+    domain: 'EN_VOCAB' | 'EN_SENTENCE' | 'CS408_CONCEPT',
     interleaved = true,
     extraNew = 0,
     stubbornOnly = false
@@ -85,6 +88,12 @@ export const api = {
     get<DueQueueResponse>(
       `/api/cards/due?domain=${domain}&interleaved=${interleaved}&extraNew=${extraNew}&stubbornOnly=${stubbornOnly}`
     ),
+  listCardsByTag: (domain: 'CS408_CONCEPT' | 'EN_VOCAB' | 'EN_SENTENCE', tag: string) =>
+    get<FsrsCardView[]>(`/api/cards/by-tag?domain=${domain}&tag=${encodeURIComponent(tag)}`),
+  createConceptCard: (body: CreateConceptCardReq) =>
+    post<FsrsCardView>('/api/cards/concept', body),
+  getFsrsForecast: (domain: 'EN_VOCAB' | 'EN_SENTENCE' | 'CS408_CONCEPT' = 'EN_VOCAB', days = 7) =>
+    get<FsrsForecastDay[]>(`/api/cards/forecast?domain=${domain}&days=${days}`),
   searchCards: (domain = '', q = '', suspendedOnly = false, stubbornOnly = false) =>
     get<FsrsCardView[]>(
       `/api/cards/search?domain=${domain}&q=${encodeURIComponent(q)}&suspendedOnly=${suspendedOnly}&stubbornOnly=${stubbornOnly}`
@@ -112,6 +121,7 @@ export const api = {
 
   // V2: 408 Knowledge Graph
   getGraph: () => get<GraphView>('/api/graph'),
+  getGraphRecommendations: (limit = 3) => get<RecommendedNode[]>(`/api/graph/recommend?limit=${limit}`),
   updateGraphNode: (
     id: number,
     body: Partial<{ masteryStatus: string; title: string; summaryTags: string[]; posX: number; posY: number; noteMd: string }>

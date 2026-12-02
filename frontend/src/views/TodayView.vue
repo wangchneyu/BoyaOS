@@ -20,7 +20,7 @@ import { usePhaseStore } from '@/stores/phaseStore'
 import { useTimerStore } from '@/stores/timerStore'
 import { useAgentStore } from '@/stores/agentStore'
 import { api } from '@/api'
-import type { CompanionBriefing, DailyHabitLog, FocusSessionLog, SubjectType, WellnessPayload } from '@/types'
+import type { CompanionBriefing, DailyHabitLog, FocusSessionLog, RecommendedNode, SubjectType, WellnessPayload } from '@/types'
 
 const router = useRouter()
 const message = useMessage()
@@ -39,6 +39,7 @@ const quickSubject = ref<SubjectType>('MATH')
 
 const todayWellness = ref<WellnessPayload>({})
 const briefing = ref<CompanionBriefing | null>(null)
+const next408Nodes = ref<RecommendedNode[]>([])
 const togglingBuffer = ref(false)
 
 const isBufferMode = computed(() => Boolean(phaseStore.current?.settings?.bufferMode))
@@ -98,14 +99,15 @@ const quickSubjects: { label: string; value: SubjectType }[] = [
 ]
 
 async function loadTodayDashboard() {
-  const [habit, sessions, vocabQ, sentQ, graphView, journalView, brief] = await Promise.all([
+  const [habit, sessions, vocabQ, sentQ, graphView, journalView, brief, recNodes] = await Promise.all([
     api.getTodayHabits(),
     api.listTodayFocus(),
     api.getDueQueue('EN_VOCAB'),
     api.getDueQueue('EN_SENTENCE'),
     api.getGraph(),
     api.getJournal(todayStr),
-    api.getBriefing().catch(() => null)
+    api.getBriefing().catch(() => null),
+    api.getGraphRecommendations(3).catch(() => [])
   ])
   habitLog.value = habit
   todaySessions.value = sessions
@@ -115,6 +117,7 @@ async function loadTodayDashboard() {
   graphCompletedCount.value = graphView.nodes.filter((n) => n.masteryStatus === 'COMPLETED').length
   todayWellness.value = (journalView.entry?.dietPayload || {}) as WellnessPayload
   briefing.value = brief
+  next408Nodes.value = recNodes
 
   agentStore.setPageFocus(
     'GENERAL',
@@ -242,6 +245,24 @@ onMounted(loadTodayDashboard)
               <template #icon><Play :size="11" /></template>
               开练
             </n-button>
+          </div>
+        </div>
+
+        <div v-if="next408Nodes.length" class="next408-strip">
+          <span class="n4-kicker">408 下一跳</span>
+          <div class="n4-pills">
+            <button
+              v-for="item in next408Nodes"
+              :key="item.id"
+              type="button"
+              class="n4-pill"
+              :title="item.reason"
+              @click="router.push({ path: '/graph', query: { node: String(item.id) } })"
+            >
+              <span class="n4-subj boya-mono">{{ item.subject }}</span>
+              <span class="n4-title">{{ item.title }}</span>
+              <span class="n4-reason">{{ item.reason }}</span>
+            </button>
           </div>
         </div>
 
@@ -763,5 +784,60 @@ onMounted(loadTodayDashboard)
   color: #fde68a;
   font-size: 12px;
   line-height: 1.45;
+}
+
+.next408-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(12, 17, 24, 0.56);
+  border: 1px solid rgba(45, 212, 191, 0.16);
+}
+
+.n4-kicker {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: #5eead4;
+}
+
+.n4-pills {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+}
+
+.n4-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(15, 23, 42, 0.7);
+  color: #e2e8f0;
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.n4-pill:hover {
+  border-color: #2dd4bf;
+  background: rgba(45, 212, 191, 0.12);
+}
+
+.n4-subj {
+  font-size: 10px;
+  color: #5eead4;
+}
+
+.n4-reason {
+  font-size: 10.5px;
+  color: var(--text-secondary);
 }
 </style>

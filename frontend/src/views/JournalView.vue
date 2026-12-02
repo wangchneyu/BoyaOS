@@ -60,6 +60,7 @@ const sleepScore = ref<number | null>(null)
 const napMode = ref<'NONE' | 'SHORT_20' | 'LONG_40'>('NONE')
 const huaweiDeepMin = ref<number | null>(null)
 const huaweiBedWake = ref<string>('')
+const loadedSleepExtras = ref<NonNullable<WellnessPayload['sleep']>>({})
 
 const dietBreakfast = ref<'ATE' | 'SKIPPED'>('ATE')
 const dietLunch = ref<'BALANCED' | 'HIGH_CARB' | 'LIGHT'>('BALANCED')
@@ -166,6 +167,7 @@ async function loadJournalForDate() {
   lastSavedAt.value = jv.entry?.updatedAt ? jv.entry.updatedAt.slice(11, 16) : ''
 
   const wp = (jv.entry?.dietPayload || {}) as WellnessPayload
+  loadedSleepExtras.value = wp.sleep || {}
   sleepSource.value = wp.sleep?.source === 'HUAWEI_IMPORT' ? 'HUAWEI_IMPORT' : 'MANUAL_QUICK'
   sleepHours.value = typeof wp.sleep?.durationHours === 'number' ? wp.sleep.durationHours : 7.5
   sleepScore.value = typeof wp.sleep?.sleepScore === 'number' ? wp.sleep.sleepScore : null
@@ -186,6 +188,7 @@ async function loadJournalForDate() {
 function buildWellnessPayload(): WellnessPayload {
   return {
     sleep: {
+      ...loadedSleepExtras.value,
       source: sleepSource.value,
       durationHours: sleepHours.value,
       sleepScore: sleepScore.value,
@@ -201,6 +204,25 @@ function buildWellnessPayload(): WellnessPayload {
       walked: dietWalked.value
     }
   }
+}
+
+function generateShutdownTemplate() {
+  const snap = displaySnapshot.value
+  const summaryLine = snap
+    ? `自主输出 ${snap.deepBlocks} 块 · FSRS 复习 ${snap.fsrsReviewed} 次（留存 ${Math.round((snap.recallRate || 0) * 100)}%）· 英语 ${snap.englishStudyMinutes || 0} 分钟 · 睡眠 ${sleepHours.value}h`
+    : `睡眠 ${sleepHours.value}h`
+  const block = [
+    `【晚间 1 分钟收官 · ${selectedDate.value}】`,
+    `今日客观战绩：${summaryLine}`,
+    `1. 今日最关键的一个突破：`,
+    `2. 明早 08:30 坐下第一件要啃的事：`,
+    `3. 合上本子，23:00 安心入睡，不把焦虑带到明天。`
+  ].join('\n')
+  appendPrompt(block)
+  if (!title.value.trim()) {
+    title.value = `${selectedDate.value.slice(5)} 晚间收官复盘`
+  }
+  message.success('已填入晚间收官清单，补两句就能安心睡觉')
 }
 
 async function saveWellnessOnly() {
@@ -420,6 +442,13 @@ onUnmounted(() => {
             @click="appendPrompt(chip.insert)"
           >
             + {{ chip.label }}
+          </button>
+          <button
+            class="prompt-chip"
+            style="border-color: rgba(45, 212, 191, 0.45); color: #5eead4"
+            @click="generateShutdownTemplate"
+          >
+            ✨ 1 分钟晚间收官
           </button>
         </div>
 
